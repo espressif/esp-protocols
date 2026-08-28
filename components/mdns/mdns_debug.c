@@ -427,7 +427,24 @@ static void dbg_printf_result(mdns_result_t *r_t)
 
 void mdns_debug_printf_browse_result(mdns_result_t *r_t, mdns_browse_t *b_t)
 {
-    dbg_printf("----------------sync browse %s.%s result---------------\n", b_t->service, b_t->proto);
+    bool has_subtype = !mdns_utils_str_null_or_empty(b_t->subtype);
+    switch (b_t->type) {
+    case MDNS_BROWSE_TYPE_SERVICE:
+    case MDNS_BROWSE_TYPE_RECORD_PTR:
+        dbg_printf("----------------sync browse %s%s%s.%s result---------------\n",
+                   has_subtype ? b_t->subtype : "", has_subtype ? "._sub." : "", b_t->service, b_t->proto);
+        break;
+    case MDNS_BROWSE_TYPE_RECORD_SRV:
+    case MDNS_BROWSE_TYPE_RECORD_TXT:
+        dbg_printf("----------------sync browse %s.%s.%s result---------------\n",
+                   b_t->instance, b_t->service, b_t->proto);
+        break;
+    case MDNS_BROWSE_TYPE_RECORD_A:
+    case MDNS_BROWSE_TYPE_RECORD_AAAA:
+        dbg_printf("----------------sync browse %s result---------------\n",
+                   b_t->instance);
+        break;
+    }
     dbg_printf("browse pointer: %p\n", b_t);
     dbg_printf_result(r_t);
     mdns_dbg_flush();
