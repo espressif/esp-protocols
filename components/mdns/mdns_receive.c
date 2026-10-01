@@ -634,8 +634,10 @@ static bool is_name_selfhosted(mdns_name_t *name)
         return true;
     }
 
-    // service -- check if selfhosted service
-    mdns_srv_item_t *srv = mdns_utils_get_service_item(name->service, name->proto, NULL);
+    // service -- match the specific instance when present; otherwise first type/proto match
+    mdns_srv_item_t *srv = mdns_utils_str_null_or_empty(name->host)
+                           ? mdns_utils_get_service_item(name->service, name->proto, NULL)
+                           : mdns_utils_get_service_item_instance(name->host, name->service, name->proto, NULL);
     if (srv && strcasecmp(mdns_priv_get_global_hostname(), srv->service->hostname) == 0) {
         return true;
     }
@@ -978,7 +980,12 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
             } else if (!name->sub && is_ours(name)) {
                 ours = true;
                 if (name->service[0] && name->proto[0]) {
-                    service = mdns_utils_get_service_item(name->service, name->proto, NULL);
+                    // Prefer instance-aware lookup so collision handling targets the right service
+                    if (name->host[0]) {
+                        service = mdns_utils_get_service_item_instance(name->host, name->service, name->proto, NULL);
+                    } else {
+                        service = mdns_utils_get_service_item(name->service, name->proto, NULL);
+                    }
                 }
             } else {
                 if ((header.flags & MDNS_FLAGS_QUERY_REPSONSE) == 0 || record_type == MDNS_NS) {
