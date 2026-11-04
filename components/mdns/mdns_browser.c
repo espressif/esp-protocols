@@ -63,6 +63,7 @@ static void browse_item_free(mdns_browse_t *browse)
         browse->handlers = item->next;
         mdns_mem_free(item);
     }
+    mdns_mem_free(browse->instance);
     mdns_mem_free(browse->service);
     mdns_mem_free(browse->proto);
     mdns_mem_free(browse->subtype);
@@ -70,7 +71,7 @@ static void browse_item_free(mdns_browse_t *browse)
 }
 
 /**
- * @brief  Send PTR query packet to all available interfaces for browsing.
+ * @brief   Send a query packet for browsing.
  */
 static void browse_send(mdns_browse_t *browse, mdns_if_t interface, mdns_ip_protocol_t ip_protocol)
 {
@@ -78,10 +79,23 @@ static void browse_send(mdns_browse_t *browse, mdns_if_t interface, mdns_ip_prot
         return;
     }
 
-    // Using search once for sending the PTR query
+    uint16_t record_type = 0;
+    switch (browse->type) {
+    case MDNS_BROWSE_TYPE_SERVICE:
+    case MDNS_BROWSE_TYPE_RECORD_PTR:
+        record_type = MDNS_TYPE_PTR;
+        break;
+    case MDNS_BROWSE_TYPE_RECORD_SRV:
+        record_type = MDNS_TYPE_SRV;
+        break;
+    default:
+        return;
+    }
+
     mdns_search_once_t search = {
-        .type = MDNS_TYPE_PTR,
-        .unicast = false,
+        .type = record_type,
+        .unicast = record_type != MDNS_TYPE_PTR,
+        .instance = browse->instance,
         .service = browse->service,
         .proto = browse->proto,
         .subtype = browse->subtype,
@@ -125,20 +139,25 @@ static bool browse_matches_identity_with_subtype(const mdns_browse_t *browse, co
 }
 
 /**
- * @brief Check if two browses are identical.
+ * @brief Check if a browse matches a record type and its identifying names.
  */
-static bool browse_match(const mdns_browse_t *a, const mdns_browse_t *b)
+static bool browse_match(const mdns_browse_t *browse, const char *instance, const char *service,
+                         const char *proto, const char *subtype, mdns_browse_type_t type)
 {
-    if (!a || !b || a->type != b->type) {
+    if (!browse || browse->type != type) {
         return false;
     }
 
-    switch (a->type) {
+    switch (type) {
     case MDNS_BROWSE_TYPE_SERVICE:
     case MDNS_BROWSE_TYPE_RECORD_PTR:
-        return mdns_utils_str_case_equal(a->service, b->service)
-               && mdns_utils_str_case_equal(a->proto, b->proto)
-               && mdns_utils_str_case_equal_nullable(a->subtype, b->subtype);
+        return mdns_utils_str_case_equal(browse->service, service)
+               && mdns_utils_str_case_equal(browse->proto, proto)
+               && mdns_utils_str_case_equal_nullable(browse->subtype, subtype);
+    case MDNS_BROWSE_TYPE_RECORD_SRV:
+        return mdns_utils_str_case_equal(browse->instance, instance)
+               && mdns_utils_str_case_equal(browse->service, service)
+               && mdns_utils_str_case_equal(browse->proto, proto);
     default:
         return false;
     }
@@ -181,6 +200,8 @@ static mdns_cache_record_mask_t get_browse_record_mask(const mdns_browse_t *brow
     case MDNS_BROWSE_TYPE_SERVICE:
     case MDNS_BROWSE_TYPE_RECORD_PTR:
         return mdns_utils_str_null_or_empty(browse->subtype) ? MDNS_CACHE_RECORD_PTR : MDNS_CACHE_RECORD_SUBTYPE;
+    case MDNS_BROWSE_TYPE_RECORD_SRV:
+        return MDNS_CACHE_RECORD_SRV;
     default:
         return MDNS_CACHE_RECORD_INVALID;
     }
@@ -198,10 +219,12 @@ static mdns_cache_record_mask_t get_browse_projection_record_mask(const mdns_bro
     return record_mask;
 }
 
-bool mdns_priv_browse_has_service(const char *service, const char *proto)
+bool mdns_priv_browse_has_service(const char *instance, const char *service, const char *proto)
 {
     for (const mdns_browse_t *it = s_browse; it; it = it->next) {
-        if (it->state == BROWSE_RUNNING && browse_matches_identity(it, service, proto)) {
+        if (it->state == BROWSE_RUNNING && browse_matches_identity(it, service, proto)
+                && (it->type == MDNS_BROWSE_TYPE_SERVICE || it->type == MDNS_BROWSE_TYPE_RECORD_PTR
+                    || mdns_utils_str_case_equal(it->instance, instance))) {
             return true;
         }
     }
@@ -211,7 +234,8 @@ bool mdns_priv_browse_has_service(const char *service, const char *proto)
 bool mdns_priv_browse_has_subtype(const char *service, const char *proto, const char *subtype)
 {
     for (const mdns_browse_t *it = s_browse; it; it = it->next) {
-        if (it->state == BROWSE_RUNNING && browse_matches_identity_with_subtype(it, service, proto, subtype)) {
+        if (it->state == BROWSE_RUNNING && (it->type == MDNS_BROWSE_TYPE_SERVICE || it->type == MDNS_BROWSE_TYPE_RECORD_PTR)
+                && browse_matches_identity_with_subtype(it, service, proto, subtype)) {
             return true;
         }
     }
@@ -249,7 +273,7 @@ static void browse_finish(mdns_browse_t *browse, mdns_browse_handler_list_t *han
 /**
  * @brief  Allocate new browse structure
  */
-static mdns_browse_t *browse_init(const char *service, const char *proto, const char *subtype,
+static mdns_browse_t *browse_init(const char *instance, const char *service, const char *proto, const char *subtype,
                                   const mdns_browse_handler_list_t *handler_item, mdns_browse_type_t type)
 {
     mdns_browse_t *browse = (mdns_browse_t *)mdns_mem_calloc(1, sizeof(mdns_browse_t));
@@ -261,6 +285,14 @@ static mdns_browse_t *browse_init(const char *service, const char *proto, const 
 
     browse->type = type;
     browse->state = BROWSE_INIT;
+    if (!mdns_utils_str_null_or_empty(instance)) {
+        browse->instance = mdns_mem_strndup(instance, MDNS_NAME_BUF_LEN - 1);
+        if (!browse->instance) {
+            HOOK_MALLOC_FAILED;
+            browse_item_free(browse);
+            return NULL;
+        }
+    }
     if (!mdns_utils_str_null_or_empty(service)) {
         browse->service = mdns_mem_strndup(service, MDNS_NAME_BUF_LEN - 1);
         if (!browse->service) {
@@ -300,7 +332,7 @@ static mdns_browse_t *browse_init(const char *service, const char *proto, const 
 }
 
 /**
- * @brief Replay cached results and send PTR queries after registering a callback.
+ * @brief Replay cached results and send queries after registering a callback.
  */
 static void browse_start(mdns_browse_t *browse, mdns_browse_handler_list_t *handler_item)
 {
@@ -330,6 +362,9 @@ mdns_browse_t *mdns_priv_browse_find_consumer(mdns_name_t *name, uint16_t type, 
         // For browse, we only care about PTR, SRV, TXT, A and AAAA
         switch (type) {
         case MDNS_TYPE_PTR: {
+            if (it->type != MDNS_BROWSE_TYPE_SERVICE && it->type != MDNS_BROWSE_TYPE_RECORD_PTR) {
+                break;
+            }
             bool subtype_matches = name->sub ? mdns_utils_str_case_equal(name->host, it->subtype) :
                                    mdns_utils_str_null_or_empty(it->subtype);
             if (mdns_utils_str_case_equal(name->service, it->service) && mdns_utils_str_case_equal(name->proto, it->proto)
@@ -339,15 +374,28 @@ mdns_browse_t *mdns_priv_browse_find_consumer(mdns_name_t *name, uint16_t type, 
             break;
         }
         case MDNS_TYPE_SRV:
+            if (it->type == MDNS_BROWSE_TYPE_SERVICE || it->type == MDNS_BROWSE_TYPE_RECORD_PTR) {
+                if (mdns_utils_str_case_equal(name->service, it->service) && mdns_utils_str_case_equal(name->proto, it->proto)) {
+                    return it;
+                }
+            } else if (it->type == MDNS_BROWSE_TYPE_RECORD_SRV) {
+                if (mdns_utils_str_case_equal(name->host, it->instance) && mdns_utils_str_case_equal(name->service, it->service)
+                        && mdns_utils_str_case_equal(name->proto, it->proto)) {
+                    return it;
+                }
+            }
+            break;
         case MDNS_TYPE_TXT:
-            if (mdns_utils_str_case_equal(name->service, it->service) && mdns_utils_str_case_equal(name->proto, it->proto)) {
-                return it;
+            if (it->type == MDNS_BROWSE_TYPE_SERVICE || it->type == MDNS_BROWSE_TYPE_RECORD_PTR) {
+                if (mdns_utils_str_case_equal(name->service, it->service) && mdns_utils_str_case_equal(name->proto, it->proto)) {
+                    return it;
+                }
             }
             break;
         case MDNS_TYPE_A:
         case MDNS_TYPE_AAAA:
             if (mdns_priv_cache_host_has_service(name->host, mdns_priv_get_esp_netif(tcpip_if),
-                                                 ip_protocol, it->service, it->proto)) {
+                                                 ip_protocol, it->instance, it->service, it->proto)) {
                 return it;
             }
             break;
@@ -380,9 +428,23 @@ void mdns_priv_browse_action(mdns_action_t *action, mdns_action_subtype_t type)
  */
 static bool browse_matches_service_cache(const mdns_browse_t *browse, const mdns_service_cache_t *service)
 {
-    return browse && service && browse->state == BROWSE_RUNNING && browse->handlers
-           && mdns_utils_str_case_equal(browse->service, service->service)
-           && mdns_utils_str_case_equal(browse->proto, service->proto);
+    if (!browse || !service || browse->state != BROWSE_RUNNING || !browse->handlers) {
+        return false;
+    }
+
+    switch (browse->type) {
+    case MDNS_BROWSE_TYPE_SERVICE:
+    case MDNS_BROWSE_TYPE_RECORD_PTR:
+        return mdns_utils_str_case_equal(browse->service, service->service)
+               && mdns_utils_str_case_equal(browse->proto, service->proto);
+    case MDNS_BROWSE_TYPE_RECORD_SRV:
+        return service->srv_present
+               && mdns_utils_str_case_equal(browse->service, service->service)
+               && mdns_utils_str_case_equal(browse->proto, service->proto)
+               && mdns_utils_str_case_equal(browse->instance, service->instance_name);
+    default:
+        return false;
+    }
 }
 
 /**
@@ -398,6 +460,9 @@ static bool browse_matches_service_cache_with_subtype(const mdns_browse_t *brows
 
     if (!browse_matches_service_cache(browse, service)) {
         return false;
+    }
+    if (browse->type != MDNS_BROWSE_TYPE_SERVICE && browse->type != MDNS_BROWSE_TYPE_RECORD_PTR) {
+        return true;
     }
 
     if (mdns_utils_str_null_or_empty(browse->subtype)) {
@@ -461,6 +526,8 @@ static bool browse_need_update(const mdns_browse_t *browse, const mdns_service_c
         return (records & MDNS_CACHE_RECORD_BROWSE_SHARED) || ptr_need_update;
     case MDNS_BROWSE_TYPE_RECORD_PTR:
         return ptr_need_update;
+    case MDNS_BROWSE_TYPE_RECORD_SRV:
+        return (records & MDNS_CACHE_RECORD_SRV) != 0;
     default:
         return false;
     }
@@ -533,7 +600,7 @@ bool mdns_priv_browse_notify_record_removed_from_service_cache(const mdns_cache_
     return notified;
 }
 
-static mdns_browse_t *browse_new(const char *service, const char *proto, const char *subtype,
+static mdns_browse_t *browse_new(const char *instance, const char *service, const char *proto, const char *subtype,
                                  const mdns_browse_handler_list_t *handler, mdns_browse_type_t type)
 {
     mdns_browse_t *browse = NULL;
@@ -551,7 +618,7 @@ static mdns_browse_t *browse_new(const char *service, const char *proto, const c
         return NULL;
     }
 
-    browse = browse_init(service, proto, subtype, handler, type);
+    browse = browse_init(instance, service, proto, subtype, handler, type);
     if (!browse) {
         return NULL;
     }
@@ -560,7 +627,8 @@ static mdns_browse_t *browse_new(const char *service, const char *proto, const c
     mdns_priv_service_lock();
     // Check if the browse already exists before sending action
     for (mdns_browse_t *it = s_browse; it; it = it->next) {
-        if (it->state != BROWSE_OFF && browse_match(it, browse)) {
+        if (it->state != BROWSE_OFF && browse_match(it, browse->instance, browse->service, browse->proto,
+                                                    browse->subtype, browse->type)) {
             for (mdns_browse_handler_list_t *node = it->handlers; node; node = node->next) {
                 if (node->state != BROWSE_OFF && browse_notifier_matches(node, new_handler)) {
                     bool has_subtype = !mdns_utils_str_null_or_empty(subtype);
@@ -603,11 +671,13 @@ error:
     return NULL;
 }
 
-static esp_err_t browse_delete(const char *service, const char *proto, const char *subtype, mdns_browse_type_t type)
+static esp_err_t browse_delete(const char *instance, const char *service, const char *proto,
+                               const char *subtype, mdns_browse_type_t type)
 {
     mdns_browse_t *browse = NULL;
 
-    if (!mdns_priv_is_server_init() || mdns_utils_str_null_or_empty(service) || mdns_utils_str_null_or_empty(proto)) {
+    if (!mdns_priv_is_server_init() || mdns_utils_str_null_or_empty(service) || mdns_utils_str_null_or_empty(proto)
+            || (type == MDNS_BROWSE_TYPE_RECORD_SRV && mdns_utils_str_null_or_empty(instance))) {
         return ESP_FAIL;
     }
 
@@ -619,8 +689,7 @@ static esp_err_t browse_delete(const char *service, const char *proto, const cha
 
     mdns_priv_service_lock();
     for (mdns_browse_t *it = s_browse; it; it = it->next) {
-        if (it->state != BROWSE_OFF && it->type == type
-                && browse_matches_identity_with_subtype(it, service, proto, subtype)) {
+        if (it->state != BROWSE_OFF && browse_match(it, instance, service, proto, subtype, type)) {
             browse = it;
             break;
         }
@@ -643,7 +712,7 @@ static esp_err_t browse_delete(const char *service, const char *proto, const cha
     return ESP_OK;
 }
 
-static esp_err_t browse_delete_notifier(const char *service, const char *proto, const char *subtype,
+static esp_err_t browse_delete_notifier(const char *instance, const char *service, const char *proto, const char *subtype,
                                         mdns_browse_type_t type, const mdns_browse_handler_list_t *handler)
 {
     if (mdns_utils_str_null_or_empty(service) || mdns_utils_str_null_or_empty(proto) || !handler || !handler->handler
@@ -661,8 +730,7 @@ static esp_err_t browse_delete_notifier(const char *service, const char *proto, 
 
     mdns_priv_service_lock();
     for (mdns_browse_t *it = s_browse; it; it = it->next) {
-        if (it->state == BROWSE_OFF || it->type != type
-                || !browse_matches_identity_with_subtype(it, service, proto, subtype)) {
+        if (it->state == BROWSE_OFF || !browse_match(it, instance, service, proto, subtype, type)) {
             continue;
         }
 
@@ -720,7 +788,7 @@ mdns_browse_t *mdns_browse_new_with_subtype(const char *service, const char *pro
         .handler = mdns_browse_legacy_handler,
         .context = (void *)notifier,
     };
-    return browse_new(service, proto, subtype, &spec, MDNS_BROWSE_TYPE_SERVICE);
+    return browse_new(NULL, service, proto, subtype, &spec, MDNS_BROWSE_TYPE_SERVICE);
 }
 
 mdns_browse_t *mdns_browse_new_with_subtype_with_context(const char *service, const char *proto, const char *subtype,
@@ -730,7 +798,7 @@ mdns_browse_t *mdns_browse_new_with_subtype_with_context(const char *service, co
         .handler = handler,
         .context = context,
     };
-    return browse_new(service, proto, subtype, &spec, MDNS_BROWSE_TYPE_SERVICE);
+    return browse_new(NULL, service, proto, subtype, &spec, MDNS_BROWSE_TYPE_SERVICE);
 }
 
 esp_err_t mdns_browse_delete(const char *service, const char *proto)
@@ -740,7 +808,7 @@ esp_err_t mdns_browse_delete(const char *service, const char *proto)
 
 esp_err_t mdns_browse_delete_with_subtype(const char *service, const char *proto, const char *subtype)
 {
-    return browse_delete(service, proto, subtype, MDNS_BROWSE_TYPE_SERVICE);
+    return browse_delete(NULL, service, proto, subtype, MDNS_BROWSE_TYPE_SERVICE);
 }
 
 esp_err_t mdns_browse_delete_notify(const char *service, const char *proto, const char *subtype,
@@ -750,7 +818,7 @@ esp_err_t mdns_browse_delete_notify(const char *service, const char *proto, cons
         .handler = mdns_browse_legacy_handler,
         .context = (void *)notifier,
     };
-    return browse_delete_notifier(service, proto, subtype, MDNS_BROWSE_TYPE_SERVICE, &spec);
+    return browse_delete_notifier(NULL, service, proto, subtype, MDNS_BROWSE_TYPE_SERVICE, &spec);
 }
 
 esp_err_t mdns_browse_delete_handler(const char *service, const char *proto, const char *subtype,
@@ -760,7 +828,7 @@ esp_err_t mdns_browse_delete_handler(const char *service, const char *proto, con
         .handler = handler,
         .context = context,
     };
-    return browse_delete_notifier(service, proto, subtype, MDNS_BROWSE_TYPE_SERVICE, &spec);
+    return browse_delete_notifier(NULL, service, proto, subtype, MDNS_BROWSE_TYPE_SERVICE, &spec);
 }
 
 mdns_browse_t *mdns_browse_record_ptr_new(const char *service, const char *proto, const char *subtype,
@@ -770,12 +838,12 @@ mdns_browse_t *mdns_browse_record_ptr_new(const char *service, const char *proto
         .handler = handler,
         .context = context,
     };
-    return browse_new(service, proto, subtype, &spec, MDNS_BROWSE_TYPE_RECORD_PTR);
+    return browse_new(NULL, service, proto, subtype, &spec, MDNS_BROWSE_TYPE_RECORD_PTR);
 }
 
 esp_err_t mdns_browse_record_ptr_delete(const char *service, const char *proto, const char *subtype)
 {
-    return browse_delete(service, proto, subtype, MDNS_BROWSE_TYPE_RECORD_PTR);
+    return browse_delete(NULL, service, proto, subtype, MDNS_BROWSE_TYPE_RECORD_PTR);
 }
 
 esp_err_t mdns_browse_record_ptr_delete_handler(const char *service, const char *proto, const char *subtype,
@@ -785,5 +853,33 @@ esp_err_t mdns_browse_record_ptr_delete_handler(const char *service, const char 
         .handler = handler,
         .context = context,
     };
-    return browse_delete_notifier(service, proto, subtype, MDNS_BROWSE_TYPE_RECORD_PTR, &spec);
+    return browse_delete_notifier(NULL, service, proto, subtype, MDNS_BROWSE_TYPE_RECORD_PTR, &spec);
+}
+
+mdns_browse_t *mdns_browse_record_srv_new(const char *instance, const char *service, const char *proto,
+                                          mdns_browse_handler_t handler, void *context)
+{
+    if (mdns_utils_str_null_or_empty(instance)) {
+        return NULL;
+    }
+    const mdns_browse_handler_list_t spec = {
+        .handler = handler,
+        .context = context,
+    };
+    return browse_new(instance, service, proto, NULL, &spec, MDNS_BROWSE_TYPE_RECORD_SRV);
+}
+
+esp_err_t mdns_browse_record_srv_delete(const char *instance, const char *service, const char *proto)
+{
+    return browse_delete(instance, service, proto, NULL, MDNS_BROWSE_TYPE_RECORD_SRV);
+}
+
+esp_err_t mdns_browse_record_srv_delete_handler(const char *instance, const char *service, const char *proto,
+                                                mdns_browse_handler_t handler, void *context)
+{
+    const mdns_browse_handler_list_t spec = {
+        .handler = handler,
+        .context = context,
+    };
+    return browse_delete_notifier(instance, service, proto, NULL, MDNS_BROWSE_TYPE_RECORD_SRV, &spec);
 }
