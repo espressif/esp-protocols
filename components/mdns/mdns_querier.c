@@ -435,7 +435,7 @@ static mdns_tx_packet_t *create_search_packet(mdns_search_once_t *search, mdns_i
 void mdns_priv_query_send(mdns_search_once_t *search, mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 {
     mdns_tx_packet_t *packet = NULL;
-    if (mdsn_priv_pcb_is_inited(tcpip_if, ip_protocol)) {
+    if (mdns_priv_pcb_is_inited(tcpip_if, ip_protocol)) {
         packet = create_search_packet(search, tcpip_if, ip_protocol);
         if (!packet) {
             return;
