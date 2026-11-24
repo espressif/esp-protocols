@@ -123,6 +123,7 @@ static bool browse_send(mdns_browse_t *browse, mdns_if_t interface, mdns_ip_prot
         .service = browse->service,
         .proto = browse->proto,
         .subtype = browse->subtype,
+        .use_cached_known_answers = true,
     };
 
     mdns_priv_query_send(&search, interface, ip_protocol);
