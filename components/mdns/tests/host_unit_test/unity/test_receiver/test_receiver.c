@@ -324,12 +324,19 @@ static void test_mdns_aaaa_zone_in_query_results(void)
     TEST_ASSERT_EQUAL_INT(0, s_global_zone);
 }
 
+// Clears the interface's netif, as mdns_priv_pcb_unregister() does after it disables the PCBs
+static void mdns_priv_pcb_unregister_Callback(mdns_if_t tcpip_if, int cmock_num_calls)
+{
+    mdns_priv_netif_disable(tcpip_if);
+}
+
 void setup_cmock(void)
 {
     mdns_priv_probe_all_pcbs_CMockIgnore();
     mdns_priv_pcb_announce_CMockIgnore();
     mdns_priv_pcb_send_bye_service_CMockIgnore();
     mdns_priv_pcb_check_probing_services_CMockIgnore();
+    mdns_priv_pcb_unregister_Stub(mdns_priv_pcb_unregister_Callback);
     mdns_priv_pcb_is_after_probing_IgnoreAndReturn(true);
     mdns_priv_pcb_is_inited_IgnoreAndReturn(false);
 
