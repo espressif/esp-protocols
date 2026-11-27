@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -148,12 +148,10 @@ static void restart_pcb(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 }
 
 /**
- * @brief  Disable mDNS interface
+ * @brief  Disable the PCB of an interface without clearing its netif
  */
-void mdns_priv_pcb_disable(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
+static void disable_pcb(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 {
-    mdns_priv_netif_disable(tcpip_if);
-
     if (mdns_priv_if_ready(tcpip_if, ip_protocol)) {
         mdns_priv_clear_tx_queue_if(tcpip_if, ip_protocol);
         deinit_pcb(tcpip_if, ip_protocol);
@@ -164,6 +162,27 @@ void mdns_priv_pcb_disable(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
         }
     }
     s_pcbs[tcpip_if][ip_protocol].state = PCB_OFF;
+}
+
+/**
+ * @brief  Disable mDNS interface
+ */
+void mdns_priv_pcb_disable(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
+{
+    mdns_priv_netif_disable(tcpip_if);
+    disable_pcb(tcpip_if, ip_protocol);
+}
+
+/**
+ * @brief  Disable both PCBs of an unregistered interface and clear its netif
+ */
+void mdns_priv_pcb_unregister(mdns_if_t tcpip_if)
+{
+    // The caller still owns the netif, so the interface leaves the multicast groups through it
+    // before the slot is cleared.
+    disable_pcb(tcpip_if, MDNS_IP_PROTOCOL_V6);
+    disable_pcb(tcpip_if, MDNS_IP_PROTOCOL_V4);
+    mdns_priv_netif_disable(tcpip_if);
 }
 
 /**

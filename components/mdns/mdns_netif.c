@@ -457,7 +457,10 @@ esp_err_t mdns_unregister_netif(esp_netif_t *esp_netif)
     mdns_priv_service_lock();
     for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; ++i) {
         if (!s_esp_netifs[i].predefined && s_esp_netifs[i].netif == esp_netif) {
-            s_esp_netifs[i].netif = NULL;
+            // Disable the slot's PCBs, so that a netif registered in this slot later starts from
+            // an uninitialized interface. The interface leaves the multicast groups through the
+            // netif, which the caller still owns. Then the slot is cleared.
+            mdns_priv_pcb_unregister(i);
             err = ESP_OK;
             break;
         }
