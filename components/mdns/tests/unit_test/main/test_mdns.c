@@ -522,6 +522,26 @@ TEST(mdns, leave_group_of_each_disabled_protocol)
     test_netif_destroy(esp_netif);
     esp_event_loop_delete_default();
 }
+
+TEST(mdns, leave_groups_of_netif_that_is_down)
+{
+    test_netif_driver_t driver = {};
+    test_case_uses_tcpip();
+    TEST_ASSERT_EQUAL(ESP_OK, esp_event_loop_create_default());
+    esp_netif_t *esp_netif = test_netif_create(&driver);
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_init());
+
+    test_netif_action(esp_netif, MDNS_EVENT_ENABLE_IP4 | MDNS_EVENT_ENABLE_IP6);
+    assert_mdns_groups(esp_netif, true, true);
+    esp_netif_action_disconnected(esp_netif, NULL, 0, NULL);
+    TEST_ASSERT_FALSE(esp_netif_is_netif_up(esp_netif));
+    test_netif_action(esp_netif, MDNS_EVENT_DISABLE_IP4 | MDNS_EVENT_DISABLE_IP6);
+    assert_mdns_groups(esp_netif, false, false);
+
+    mdns_free();
+    test_netif_destroy(esp_netif);
+    esp_event_loop_delete_default();
+}
 #endif // CONFIG_MDNS_PREDEF_NETIF_ETH
 
 TEST_GROUP_RUNNER(mdns)
@@ -535,6 +555,7 @@ TEST_GROUP_RUNNER(mdns)
     RUN_TEST_CASE(mdns, boolean_txt_null_value)
 #if CONFIG_MDNS_PREDEF_NETIF_ETH
     RUN_TEST_CASE(mdns, leave_group_of_each_disabled_protocol)
+    RUN_TEST_CASE(mdns, leave_groups_of_netif_that_is_down)
 #endif
 
 }

@@ -114,8 +114,9 @@ static esp_err_t join_group(mdns_if_t if_inx, mdns_ip_protocol_t ip_protocol, bo
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!esp_netif_is_netif_up(tcpip_if)) {
-        // Network interface went down before event propagated, skipping IGMP config
+    if (join && !esp_netif_is_netif_up(tcpip_if)) {
+        // Network interface went down before event propagated, skipping IGMP config.
+        // A leave still runs: lwIP keeps the membership while the netif is down.
         return ESP_ERR_INVALID_STATE;
     }
 
