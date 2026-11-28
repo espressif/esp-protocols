@@ -352,8 +352,10 @@ esp_err_t mdns_priv_netif_init(void)
 {
     esp_err_t err = ESP_OK;
     // zero-out local copy of netifs to initiate a fresh search by interface key whenever a netif ptr is needed
+    // and clear the duplicate interfaces, which the static initializer sets only for predefined netifs
     for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; ++i) {
         s_esp_netifs[i].netif = NULL;
+        s_esp_netifs[i].duplicate = MDNS_MAX_INTERFACES;
     }
 #if MDNS_ESP_WIFI_ENABLED && (CONFIG_MDNS_PREDEF_NETIF_STA || CONFIG_MDNS_PREDEF_NETIF_AP)
     if ((err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, handle_system_event_for_preset, NULL)) != ESP_OK) {

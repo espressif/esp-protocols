@@ -1030,9 +1030,31 @@ static void test_unregister_netif_resets_interface(void)
     assert_memory(baseline);
 }
 
+static void test_netif_init_clears_duplicate_interfaces(void)
+{
+    mdns_test_networking_track_ready(true);
+
+    // mdns_priv_netif_deinit() clears the duplicate interfaces, so this test checks the state from
+    // before the first deinit in the process. It must run before any other test that deinitializes
+    // the netifs.
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_priv_netif_init());
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_netif(test_netif_a()));
+    mdns_if_t slot = find_netif_slot(test_netif_a());
+    TEST_ASSERT_LESS_THAN(MDNS_MAX_INTERFACES, slot);
+
+    mdns_if_t other_if = mdns_priv_netif_get_other_interface(slot);
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_unregister_netif(test_netif_a()));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_priv_netif_deinit());
+    // A registered netif has no duplicate interface.
+    TEST_ASSERT_EQUAL(MDNS_MAX_INTERFACES, other_if);
+}
+
 void run_unity_tests(void)
 {
     UNITY_BEGIN();
+    // Runs first, see the test.
+    RUN_TEST(test_netif_init_clears_duplicate_interfaces);
     RUN_TEST(test_cache_ptr_add_repeat_update_remove);
     RUN_TEST(test_cache_srv_add_repeat_update_remove);
     RUN_TEST(test_cache_txt_add_repeat_update_remove);
