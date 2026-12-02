@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.1](https://github.com/espressif/esp-protocols/commits/sock_utils-v0.3.1)
+
+### Bug Fixes
+
+- Append the interface name only for link-local scopes ([dcf470ad](https://github.com/espressif/esp-protocols/commit/dcf470ad))
+
 ## [0.3.0](https://github.com/espressif/esp-protocols/commits/sock_utils-v0.3.0)
 
 ### Features
