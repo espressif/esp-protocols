@@ -107,6 +107,7 @@ typedef struct {
 typedef struct mdns_ip_addr_s {
     esp_ip_addr_t addr;                     /*!< IP address */
     struct mdns_ip_addr_s *next;            /*!< next IP, or NULL for the last IP in the list */
+    uint32_t ttl;                           /*!< cached address TTL for browses, or 0 when unavailable */
 } mdns_ip_addr_t;
 
 /**
@@ -142,6 +143,12 @@ typedef struct mdns_result_s {
     mdns_ip_addr_t *addr;                   /*!< linked list of IP addresses found */
     // PTR extra
     char *subtype;                          /*!< consumer subtype, or NULL for base PTR */
+    // SRV extra
+    uint16_t priority;                      /*!< priority */
+    uint16_t weight;                        /*!< weight */
+    uint32_t srv_ttl;                       /*!< time to live of SRV record */
+    // TXT extra
+    uint32_t txt_ttl;                       /*!< time to live of TXT record */
 } mdns_result_t;
 
 typedef void (*mdns_query_notify_t)(mdns_search_once_t *search);
@@ -1294,6 +1301,135 @@ esp_err_t mdns_browse_record_ptr_delete(const char *service, const char *proto, 
  */
 esp_err_t mdns_browse_record_ptr_delete_handler(const char *service, const char *proto, const char *subtype,
                                                 mdns_browse_handler_t handler, void *context);
+
+/**
+ * @brief Start a continuous SRV record browse for `instance._service._proto`.
+ *
+ * An SRV record browse will update SRV cache and notify on SRV record changes.
+ *
+ * @copydetails mdns_browse_new_with_context
+ *
+ * @param instance          Service instance name. Must not be NULL or empty.
+ */
+mdns_browse_t *mdns_browse_record_srv_new(const char *instance, const char *service, const char *proto,
+                                          mdns_browse_handler_t handler, void *context);
+
+/**
+ * @brief Stop the continuous SRV record browse for `instance._service._proto` and all its callbacks.
+ *
+ * @copydetails mdns_browse_delete
+ *
+ * @param instance  Service instance name. Must not be NULL or empty.
+ */
+esp_err_t mdns_browse_record_srv_delete(const char *instance, const char *service, const char *proto);
+
+/**
+ * @brief Remove one handler-context pair from the matching SRV record browse.
+ *
+ * @copydetails mdns_browse_record_srv_delete
+ *
+ * @param handler   Callback to remove. Must not be NULL.
+ * @param context   User context to match, can be NULL.
+ *
+ * @note Removing the last active subscription stops the browse and schedules its deletion.
+ */
+esp_err_t mdns_browse_record_srv_delete_handler(const char *instance, const char *service, const char *proto,
+                                                mdns_browse_handler_t handler, void *context);
+
+/**
+ * @brief Start a continuous TXT record browse for `instance._service._proto`.
+ *
+ * A TXT record browse will update TXT cache and notify on TXT record changes.
+ *
+ * @copydetails mdns_browse_record_srv_new
+ */
+mdns_browse_t *mdns_browse_record_txt_new(const char *instance, const char *service, const char *proto,
+                                          mdns_browse_handler_t handler, void *context);
+
+/**
+ * @brief Stop the continuous TXT record browse for `instance._service._proto` and all its callbacks.
+ *
+ * @copydetails mdns_browse_record_srv_delete
+ */
+esp_err_t mdns_browse_record_txt_delete(const char *instance, const char *service, const char *proto);
+
+/**
+ * @brief Remove one handler-context pair from the matching TXT record browse.
+ *
+ * @copydetails mdns_browse_record_srv_delete_handler
+ */
+esp_err_t mdns_browse_record_txt_delete_handler(const char *instance, const char *service, const char *proto,
+                                                mdns_browse_handler_t handler, void *context);
+
+#ifdef CONFIG_LWIP_IPV4
+/**
+ * @brief Start a continuous A record browse for `hostname`.
+ *
+ * An A record browse will update address cache and notify on IPv4 address changes.
+ *
+ * @param hostname  Hostname of the address record browse, without the .local suffix. Must not be NULL or empty.
+ * @param handler  The callback which will be called when a browse result changes. Must not be NULL.
+ *                 See @ref mdns_browse_handler_t for callback and context semantics and limitations.
+ * @param context  User context, can be NULL.
+ * @return `mdns_browse_t` pointer to the record browse object if initiated or new notifier added successfully.
+ *         NULL when failed to create new browse, or a browse with the same `hostname`, `handler` and `context` exists.
+ *
+ * @note Registering a different callback or context reuses the browse, resends a query,
+ *       and replays each matching cached result only to the new callback.
+ *
+ * @note Available when CONFIG_MDNS_ENABLE_BROWSE is enabled (default); can be disabled to reduce binary size.
+ *
+ * @warning This function acquires the mDNS service lock and must not be called from the mDNS service task.
+ */
+mdns_browse_t *mdns_browse_record_a_new(const char *hostname, mdns_browse_handler_t handler, void *context);
+
+/**
+ * @brief Stop the continuous A record browse for `hostname` and all its callbacks.
+ * @param hostname  Hostname of the address record browse, without the .local suffix. Must not be NULL or empty.
+ *
+ * @return ESP_OK on success, other error codes otherwise.
+ *
+ * @note Available when CONFIG_MDNS_ENABLE_BROWSE is enabled (default); can be disabled to reduce binary size.
+ *
+ * @warning This function acquires the mDNS service lock and must not be called from the mDNS service task.
+ */
+esp_err_t mdns_browse_record_a_delete(const char *hostname);
+
+/**
+ * @brief Remove one handler-context pair from the matching A record browse.
+ *
+ * @copydetails mdns_browse_record_a_delete
+ *
+ * @param handler   Callback to remove. Must not be NULL.
+ * @param context   User context to match, can be NULL.
+ */
+esp_err_t mdns_browse_record_a_delete_handler(const char *hostname, mdns_browse_handler_t handler, void *context);
+#endif /* CONFIG_LWIP_IPV4 */
+
+#ifdef CONFIG_LWIP_IPV6
+/**
+ * @brief Start a continuous AAAA record browse for `hostname`.
+ *
+ * An AAAA record browse will update address cache and notify on IPv6 address changes.
+ *
+ * @copydetails mdns_browse_record_a_new
+ */
+mdns_browse_t *mdns_browse_record_aaaa_new(const char *hostname, mdns_browse_handler_t handler, void *context);
+
+/**
+ * @brief Stop the continuous AAAA record browse for `hostname` and all its callbacks.
+ *
+ * @copydetails mdns_browse_record_a_delete
+ */
+esp_err_t mdns_browse_record_aaaa_delete(const char *hostname);
+
+/**
+ * @brief Remove one handler-context pair from the matching AAAA record browse.
+ *
+ * @copydetails mdns_browse_record_a_delete_handler
+ */
+esp_err_t mdns_browse_record_aaaa_delete_handler(const char *hostname, mdns_browse_handler_t handler, void *context);
+#endif /* CONFIG_LWIP_IPV6 */
 #endif /* CONFIG_MDNS_ENABLE_BROWSE */
 
 #ifdef __cplusplus
