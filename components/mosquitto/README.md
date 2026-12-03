@@ -29,6 +29,16 @@ When using the broker with multiple clients, ensure sufficient heap space is ava
 
 On PSRAM-enabled targets, `CONFIG_MOSQ_ALLOC_PREFER_SPIRAM` (default enabled) routes Mosquitto's allocator through `heap_caps_*_prefer()` so queues, client contexts and packet buffers prefer external RAM and fall back to internal SRAM. This avoids a stalled QoS-1 subscriber exhausting internal heap while PSRAM is still free.
 
+Memory-related broker limits can be set on `mosq_broker_config` (0 keeps Mosquitto/port defaults):
+
+- `max_queued_messages` — per-client queued message count (default 1000)
+- `max_queued_bytes` — per-client queued payload bytes (default unlimited)
+- `max_inflight_messages` — unacked QoS>0 in flight (default 20)
+- `max_packet_size` — max MQTT packet size advertised to clients (default unlimited)
+- `message_size_limit` — max PUBLISH/Will payload size (default unlimited; prefer `max_packet_size`)
+
+Lower the queue/inflight limits on constrained devices so a slow or stalled subscriber cannot retain unbounded state.
+
 ## Testing
 
 Extensive long-term tests have been conducted with the broker handling 5 clients simultaneously. Each client publishes messages every second to a different topic, while all clients subscribe to all topics. The test also included abrupt disconnections, where clients were suspended and reconnected after 10 seconds, to simulate real-world network instability.

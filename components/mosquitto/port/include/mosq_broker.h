@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -12,6 +12,11 @@ extern "C" {
 #endif
 
 struct mosquitto__config;
+
+/** Default max_queued_messages when mosq_broker_config::max_queued_messages is 0 */
+#define MOSQ_MAX_QUEUED_MESSAGES_DEFAULT 1000
+/** Default max_inflight_messages when mosq_broker_config::max_inflight_messages is 0 */
+#define MOSQ_MAX_INFLIGHT_MESSAGES_DEFAULT 20
 
 typedef void (*mosq_message_cb_t)(char *client, char *topic, char *data, int len, int qos, int retain);
 
@@ -39,6 +44,24 @@ struct mosq_broker_config {
                                      * whenever a client attempts to connect. The callback receives
                                      * client_id, username, password, and password length. Return 0 to
                                      * accept the connection, non-zero to reject it.
+                                     */
+    int max_queued_messages; /*!< Per-client limit on messages waiting to be sent / ACKed.
+                                     * Caps memory growth when a subscriber stalls (e.g. QoS 1 without PUBACK).
+                                     * 0 means use MOSQ_MAX_QUEUED_MESSAGES_DEFAULT (1000).
+                                     */
+    size_t max_queued_bytes; /*!< Per-client limit on queued message payload bytes.
+                                     * 0 means unlimited (Mosquitto default). Used together with
+                                     * max_queued_messages when both are set.
+                                     */
+    int max_inflight_messages; /*!< Max unacknowledged QoS>0 messages in flight per client.
+                                     * 0 means use MOSQ_MAX_INFLIGHT_MESSAGES_DEFAULT (20).
+                                     */
+    uint32_t max_packet_size; /*!< Maximum MQTT packet size in bytes advertised to clients.
+                                     * 0 means unlimited (Mosquitto default). When set, must be >= 20.
+                                     */
+    uint32_t message_size_limit; /*!< Maximum PUBLISH/Will payload size in bytes.
+                                     * 0 means unlimited (Mosquitto default). Prefer max_packet_size
+                                     * for new code; this mirrors Mosquitto's legacy option.
                                      */
 };
 
