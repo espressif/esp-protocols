@@ -55,13 +55,17 @@ struct mosq_broker_config {
                                      */
     int max_inflight_messages; /*!< Max unacknowledged QoS>0 messages in flight per client.
                                      * 0 means use MOSQ_MAX_INFLIGHT_MESSAGES_DEFAULT (20).
+                                     * Must be < 65535, otherwise mosq_broker_run() fails with MOSQ_ERR_INVAL.
                                      */
     uint32_t max_packet_size; /*!< Maximum MQTT packet size in bytes advertised to clients.
-                                     * 0 means unlimited (Mosquitto default). When set, must be >= 20.
+                                     * 0 means unlimited (Mosquitto default). When set, must be >= 20,
+                                     * otherwise mosq_broker_run() fails with MOSQ_ERR_INVAL.
                                      */
     uint32_t message_size_limit; /*!< Maximum PUBLISH/Will payload size in bytes.
                                      * 0 means unlimited (Mosquitto default). Prefer max_packet_size
                                      * for new code; this mirrors Mosquitto's legacy option.
+                                     * Must be <= 268435455 (MQTT_MAX_PAYLOAD), otherwise mosq_broker_run()
+                                     * fails with MOSQ_ERR_INVAL.
                                      */
 };
 

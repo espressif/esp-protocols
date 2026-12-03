@@ -14,6 +14,7 @@
 
 #include "esp_heap_caps.h"
 
+/* Trailing arguments for heap_caps_*_prefer(): number of caps sets, then PSRAM first, internal RAM as fallback */
 #define MOSQ_PREFER_PSRAM 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT
 
 void *__wrap_mosquitto__malloc(size_t size)

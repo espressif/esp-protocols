@@ -105,7 +105,7 @@ target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mosquitto_unpwd_check
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mux__cleanup")
 
 if(CONFIG_MOSQ_ALLOC_PREFER_SPIRAM)
-    # Prefer PSRAM for broker allocations (see port/memory.c, issue #1163)
+    # Prefer PSRAM for broker allocations (see port/memory.c)
     target_link_options(${COMPONENT_LIB} INTERFACE
         "-Wl,--wrap=mosquitto__malloc"
         "-Wl,--wrap=mosquitto__calloc"
