@@ -14,7 +14,7 @@ If you enabled also the mqtt client, this example will connect to the local brok
 You can connect to the ESP32 mosquitto broker using some other client using the ESP32 IPv4 address and the port specified in the project configuration menu.
 
 > [!IMPORTANT]
-> The certificates and keys provided in this example are intended for testing purposes only. They are self-signed, single-use, and configured with a common name of "127.0.0.1". Do not reuse these credentials in any production or real-world applications, as they are not secure for such environments.
+> The certificates and keys provided in this example are intended for testing purposes only. They are self-signed, single-use, and configured with CN/SAN `IP:127.0.0.1` (required for clients that connect by IP address with mbedTLS 3.6.8+). Do not reuse these credentials in any production or real-world applications, as they are not secure for such environments.
 
 For more information on setting up TLS configuration (including certificates and keys), please refer to the ESP-TLS documentation:
 ```bash
