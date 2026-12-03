@@ -27,6 +27,8 @@ The broker primarily uses the heap for internal data, with minimal use of static
 
 When using the broker with multiple clients, ensure sufficient heap space is available to handle scenarios where clients disconnect abruptly and reconnect. In cases of clean disconnections, the broker releases the memory immediately. However, when a client loses connection abruptly, the broker retains its connection information for some time before eventually freeing this memory. If the client reconnects during this period, an additional 4 kB of heap is allocated for the new connection while the memory for the previous connection is still being retained. Therefore, extra heap space is necessary to manage these abrupt reconnections smoothly.
 
+On PSRAM-enabled targets, `CONFIG_MOSQ_ALLOC_PREFER_SPIRAM` (default enabled) routes Mosquitto's allocator through `heap_caps_*_prefer()` so queues, client contexts and packet buffers prefer external RAM and fall back to internal SRAM. This avoids a stalled QoS-1 subscriber exhausting internal heap while PSRAM is still free.
+
 ## Testing
 
 Extensive long-term tests have been conducted with the broker handling 5 clients simultaneously. Each client publishes messages every second to a different topic, while all clients subscribe to all topics. The test also included abrupt disconnections, where clients were suspended and reconnected after 10 seconds, to simulate real-world network instability.

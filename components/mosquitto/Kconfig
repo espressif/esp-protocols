@@ -20,4 +20,17 @@ menu "Mosquitto"
         depends on MOSQ_ENABLE_SYS
         help
             Time in seconds for the update of the $SYS topics for the broker
+
+    config MOSQ_ALLOC_PREFER_SPIRAM
+        bool "Prefer PSRAM for Mosquitto broker allocations"
+        default y
+        depends on SPIRAM
+        depends on (SPIRAM_USE_CAPS_ALLOC || SPIRAM_USE_MALLOC)
+        help
+            Route Mosquitto's allocator (queues, client contexts, packet buffers)
+            through heap_caps_*_prefer() so allocations try PSRAM first and fall
+            back to internal RAM. This keeps a stalled QoS-1 subscriber from
+            exhausting internal SRAM while PSRAM is still free.
+
+            mosquitto__free() is unchanged; free() works for both heaps.
 endmenu
