@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  *
- * SPDX-FileContributor: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2024-2026 Espressif Systems (Shanghai) CO LTD
  */
 #include "mosquitto_internal.h"
 #include "mosquitto_broker.h"
@@ -16,6 +16,7 @@
 #include "syslog.h"
 #include <limits.h>
 #include "sdkconfig.h"
+#include "mosq_broker.h"
 
 
 void config__init(struct mosquitto__config *config)
@@ -80,10 +81,11 @@ void config__init(struct mosquitto__config *config)
     config->log_timestamp_format = NULL;
     config->max_keepalive = 0;
     config->max_packet_size = 0;
-    config->max_inflight_messages = 20;
-    config->max_queued_messages = 1000;
+    config->max_inflight_messages = MOSQ_MAX_INFLIGHT_MESSAGES_DEFAULT;
+    config->max_queued_messages = MOSQ_MAX_QUEUED_MESSAGES_DEFAULT;
     config->max_inflight_bytes = 0;
     config->max_queued_bytes = 0;
+    config->message_size_limit = 0;
     config->persistence = false;
     mosquitto__free(config->persistence_location);
     config->persistence_location = NULL;

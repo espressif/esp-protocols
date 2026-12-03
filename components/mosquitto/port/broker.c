@@ -164,6 +164,21 @@ int mosq_broker_run(struct mosq_broker_config *broker_config)
     if (broker_config->handle_connect_cb) {
         g_mosq_connect_callback = broker_config->handle_connect_cb;
     }
+    if (broker_config->max_queued_messages > 0) {
+        config.max_queued_messages = broker_config->max_queued_messages;
+    }
+    if (broker_config->max_queued_bytes > 0) {
+        config.max_queued_bytes = broker_config->max_queued_bytes;
+    }
+    if (broker_config->max_inflight_messages > 0) {
+        config.max_inflight_messages = (uint16_t)broker_config->max_inflight_messages;
+    }
+    if (broker_config->max_packet_size > 0) {
+        config.max_packet_size = broker_config->max_packet_size;
+    }
+    if (broker_config->message_size_limit > 0) {
+        config.message_size_limit = broker_config->message_size_limit;
+    }
 
     db.config = &config;
 
