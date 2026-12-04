@@ -58,7 +58,9 @@ typedef struct {
     uint16_t data_len;  /* Length of the resource data */
 } dns_answer_t;
 
-#define SIZEOF_DNS_ANSWER_FIXED 10  /* Size of dns_answer_t structure in bytes */
+#define SIZEOF_DNS_ANSWER_FIXED 10  /* Size of the fixed DNS answer fields on the wire */
+#define DNS_MAX_LABEL_LENGTH 63      /* Maximum length of a single DNS label (RFC 1035) */
+#define DNS_MAX_WIRE_NAME_LENGTH 255 /* Maximum wire length of a DNS QNAME including root label (RFC 1035) */
 
 /** Maximum TTL value for DNS resource records (one week) */
 #define DNS_MAX_TTL 604800
