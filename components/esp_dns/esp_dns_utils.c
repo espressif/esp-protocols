@@ -35,42 +35,75 @@ size_t esp_dns_create_query(uint8_t *buffer, size_t buffer_size, const char *hos
      * 0x00, 0x01        // QCLASS: IN (internet)
      */
 
-    dns_header_t *header = (dns_header_t *)buffer;
+    if (buffer == NULL || hostname == NULL || id_o == NULL || hostname[0] == '\0') {
+        return (size_t) -1;
+    }
+
+    /* Minimum query size: 12-byte header + at least 1-byte root + 4-byte question */
+    if (buffer_size < sizeof(dns_header_t) + 1 + sizeof(dns_question_t)) {
+        return (size_t) -1;
+    }
+
     memset(buffer, 0, buffer_size);
 
-    /* Set header fields */
+    /* Set header fields using an aligned stack struct and memcpy */
     *id_o = (uint16_t)(esp_random() & 0xFFFF); /* Return the id for response validation */
-    header->id = htons(*id_o);         /* Random transaction ID */
-    header->flags = htons(0x0100);      /* Standard query with recursion */
-    header->qdcount = htons(1);         /* One question */
+    dns_header_t header = {
+        .id = htons(*id_o),        /* Random transaction ID */
+        .flags = htons(0x0100),    /* Standard query with recursion */
+        .qdcount = htons(1),       /* One question */
+    };
+    memcpy(buffer, &header, sizeof(header));
 
     /* Add the question name */
     uint8_t *qname = buffer + sizeof(dns_header_t);
+    size_t qname_wire_len = 0;
     const char *dot = hostname;
+
     while (*dot) {
         const char *next_dot = strchr(dot, '.');
         if (!next_dot) {
             next_dot = dot + strlen(dot);
         }
-        uint8_t len = next_dot - dot;
-        *qname++ = len;
-        /* Check for buffer overflow */
-        if ((qname - buffer) > buffer_size) {
-            return -1;
+        size_t label_len = (size_t)(next_dot - dot);
+
+        /* Validate label length (1..63 octets) and total wire name length (<= 255 octets including root 0) */
+        if (label_len == 0 || label_len > DNS_MAX_LABEL_LENGTH) {
+            return (size_t) -1;
         }
-        memcpy(qname, dot, len);
-        qname += len;
+        if (qname_wire_len + 1 + label_len + 1 > DNS_MAX_WIRE_NAME_LENGTH) {
+            return (size_t) -1;
+        }
+
+        /* Check for buffer overflow before writing: length byte + label + null terminator + question */
+        if ((size_t)(qname - buffer) + 1 + label_len + 1 + sizeof(dns_question_t) > buffer_size) {
+            return (size_t) -1;
+        }
+
+        *qname++ = (uint8_t)label_len;
+        memcpy(qname, dot, label_len);
+        qname += label_len;
+        qname_wire_len += 1 + label_len;
         dot = (*next_dot) ? next_dot + 1 : next_dot;
     }
+
+    /* Reject hostname that consisted only of '.' (no labels encoded) */
+    if (qname_wire_len == 0) {
+        return (size_t) -1;
+    }
+
     *qname++ = 0;  /* Null-terminate the question name */
 
-    /* Set question fields */
-    dns_question_t *question = (dns_question_t *)qname;
-    question->qtype = htons(addrtype);
-    question->qclass = htons(DNS_RRCLASS_IN);
+    /* Set question fields using memcpy to avoid unaligned 16-bit accesses */
+    dns_question_t question = {
+        .qtype = htons((uint16_t)addrtype),
+        .qclass = htons(DNS_RRCLASS_IN),
+    };
+    memcpy(qname, &question, sizeof(question));
+    qname += sizeof(question);
 
     /* Return the total query size */
-    return (qname + sizeof(dns_question_t)) - buffer;
+    return (size_t)(qname - buffer);
 }
 
 /**
@@ -152,11 +185,12 @@ void esp_dns_parse_response(uint8_t *buffer, size_t response_size, dns_response_
 
     uint8_t *buffer_end = buffer + response_size;
 
-    dns_header_t *header = (dns_header_t *)buffer;
+    dns_header_t header;
+    memcpy(&header, buffer, sizeof(header));
 
     /* Check if there are answers and Transaction id matches */
-    int answer_count = ntohs(header->ancount);
-    if ((ntohs(header->id) != dns_response->id) || (answer_count == 0)) {
+    int answer_count = ntohs(header.ancount);
+    if ((ntohs(header.id) != dns_response->id) || (answer_count == 0)) {
         dns_response->status_code = ERR_VAL; /* DNS response code */
         return;
     }
@@ -204,11 +238,21 @@ void esp_dns_parse_response(uint8_t *buffer, size_t response_size, dns_response_
             return;
         }
 
-        dns_answer_t *answer = (dns_answer_t *)ptr;
-        uint16_t type = ntohs(answer->type);
-        uint16_t class = ntohs(answer->class);
-        uint32_t ttl = ntohl(answer->ttl);
-        uint16_t data_len = ntohs(answer->data_len);
+        /* Copy fixed RR fields into aligned locals. The wire pointer is not
+         * guaranteed to be aligned, and dns_answer_t is larger than the 10-byte
+         * wire record because of trailing padding. */
+        uint16_t raw_type;
+        uint16_t raw_class;
+        uint32_t raw_ttl;
+        uint16_t raw_data_len;
+        memcpy(&raw_type, ptr, sizeof(raw_type));
+        memcpy(&raw_class, ptr + 2, sizeof(raw_class));
+        memcpy(&raw_ttl, ptr + 4, sizeof(raw_ttl));
+        memcpy(&raw_data_len, ptr + 8, sizeof(raw_data_len));
+        uint16_t type = ntohs(raw_type);
+        uint16_t class = ntohs(raw_class);
+        uint32_t ttl = ntohl(raw_ttl);
+        uint16_t data_len = ntohs(raw_data_len);
 
         /* Skip fixed parts of answer (type, class, ttl, data_len) */
         ptr += SIZEOF_DNS_ANSWER_FIXED;
