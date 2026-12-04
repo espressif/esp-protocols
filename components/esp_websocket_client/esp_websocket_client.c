@@ -34,6 +34,12 @@ static const char *TAG = "websocket_client";
 #define ESP_WS_CLIENT_OBJ_MEMORY MALLOC_CAP_DEFAULT
 #endif
 
+#ifdef CONFIG_ESP_WS_CLIENT_BUFFERS_IN_EXT_RAM
+#define ESP_WS_CLIENT_BUF_MEMORY ESP_WS_CLIENT_EXT_RAM_CAPS
+#else
+#define ESP_WS_CLIENT_BUF_MEMORY MALLOC_CAP_DEFAULT
+#endif
+
 #ifdef CONFIG_ESP_WS_CLIENT_TASK_STACK_IN_EXT_RAM
 #define ESP_WS_CLIENT_TASK_STACK_ON_EXTERNAL_MEMORY 1
 #else
@@ -200,14 +206,14 @@ static esp_err_t esp_websocket_new_buf(esp_websocket_client_handle_t client, boo
             free(client->tx_buffer);
         }
 
-        client->tx_buffer = calloc(1, client->buffer_size);
+        client->tx_buffer = heap_caps_calloc(1, client->buffer_size, ESP_WS_CLIENT_BUF_MEMORY);
         ESP_WS_CLIENT_MEM_CHECK(TAG, client->tx_buffer, return ESP_ERR_NO_MEM);
     } else {
         if (client->rx_buffer) {
             free(client->rx_buffer);
         }
 
-        client->rx_buffer = calloc(1, client->buffer_size);
+        client->rx_buffer = heap_caps_calloc(1, client->buffer_size, ESP_WS_CLIENT_BUF_MEMORY);
         ESP_WS_CLIENT_MEM_CHECK(TAG, client->rx_buffer, return ESP_ERR_NO_MEM);
     }
 #endif
@@ -341,7 +347,7 @@ static esp_err_t esp_websocket_client_error(esp_websocket_client_handle_t client
         if (client->errormsg_buffer) {
             free(client->errormsg_buffer);
         }
-        client->errormsg_buffer = malloc(needed_size);
+        client->errormsg_buffer = heap_caps_malloc(needed_size, ESP_WS_CLIENT_BUF_MEMORY);
         if (client->errormsg_buffer == NULL) {
             client->errormsg_size = 0;
             va_end(myargs);
@@ -921,11 +927,11 @@ esp_websocket_client_handle_t esp_websocket_client_init(const esp_websocket_clie
     client->errormsg_buffer = NULL;
     client->errormsg_size = 0;
 #ifndef CONFIG_ESP_WS_CLIENT_ENABLE_DYNAMIC_BUFFER
-    client->rx_buffer = malloc(buffer_size);
+    client->rx_buffer = heap_caps_malloc(buffer_size, ESP_WS_CLIENT_BUF_MEMORY);
     ESP_WS_CLIENT_MEM_CHECK(TAG, client->rx_buffer, {
         goto _websocket_init_fail;
     });
-    client->tx_buffer = malloc(buffer_size);
+    client->tx_buffer = heap_caps_malloc(buffer_size, ESP_WS_CLIENT_BUF_MEMORY);
     ESP_WS_CLIENT_MEM_CHECK(TAG, client->tx_buffer, {
         goto _websocket_init_fail;
     });

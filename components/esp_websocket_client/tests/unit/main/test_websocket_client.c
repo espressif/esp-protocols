@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2022 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  *
@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <esp_websocket_client.h>
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "unity.h"
 #include "test_utils.h"
 
@@ -70,11 +71,40 @@ TEST(websocket, websocket_set_invalid_url)
     esp_websocket_client_destroy(client);
 }
 
+#if CONFIG_ESP_WS_CLIENT_BUFFERS_IN_EXT_RAM && !CONFIG_ESP_WS_CLIENT_ENABLE_DYNAMIC_BUFFER
+TEST(websocket, websocket_buffers_in_ext_ram)
+{
+    // Large enough that RX + TX (2 * buffer_size) outweigh everything else
+    // esp_websocket_client_init() allocates in internal RAM
+    const int buffer_size = 16 * 1024;
+    const esp_websocket_client_config_t websocket_cfg = {
+        .uri = "ws://echo.websocket.org",
+        .buffer_size = buffer_size,
+    };
+    TEST_ASSERT_GREATER_THAN(0, heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
+    size_t ext_before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t int_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+
+    esp_websocket_client_handle_t client = esp_websocket_client_init(&websocket_cfg);
+    TEST_ASSERT_NOT_EQUAL(NULL, client);
+    size_t ext_used = ext_before - heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t int_used = int_before - heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    esp_websocket_client_destroy(client);
+
+    printf("websocket init used %u bytes of PSRAM and %u bytes of internal RAM\n", (unsigned)ext_used, (unsigned)int_used);
+    TEST_ASSERT_GREATER_OR_EQUAL(2 * buffer_size, ext_used);
+    TEST_ASSERT_LESS_THAN(buffer_size, int_used);
+}
+#endif
+
 TEST_GROUP_RUNNER(websocket)
 {
     RUN_TEST_CASE(websocket, websocket_init_deinit)
     RUN_TEST_CASE(websocket, websocket_init_invalid_url)
     RUN_TEST_CASE(websocket, websocket_set_invalid_url)
+#if CONFIG_ESP_WS_CLIENT_BUFFERS_IN_EXT_RAM && !CONFIG_ESP_WS_CLIENT_ENABLE_DYNAMIC_BUFFER
+    RUN_TEST_CASE(websocket, websocket_buffers_in_ext_ram)
+#endif
 }
 
 void app_main(void)

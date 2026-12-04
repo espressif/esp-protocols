@@ -29,11 +29,29 @@ menu "ESP WebSocket client"
             Allocate the main esp_websocket_client structure and its internal
             configuration storage in external RAM (PSRAM).
 
-            This option does not move duplicated configuration strings, RX/TX
-            buffers, transports, event groups, mutexes, or other internal
-            allocations to PSRAM.
+            This option does not move duplicated configuration strings,
+            transports, event groups, mutexes, or other internal allocations
+            to PSRAM. To place the RX/TX buffers in PSRAM, enable
+            ESP_WS_CLIENT_BUFFERS_IN_EXT_RAM.
 
             If PSRAM allocation fails, esp_websocket_client_init() returns NULL.
+            There is no fallback to internal RAM.
+
+    config ESP_WS_CLIENT_BUFFERS_IN_EXT_RAM
+        bool "Allocate WebSocket RX/TX buffers in PSRAM"
+        default n
+        depends on SPIRAM
+        depends on (SPIRAM_USE_CAPS_ALLOC || SPIRAM_USE_MALLOC)
+        help
+            Allocate the WebSocket RX and TX data buffers (buffer_size bytes
+            each) and the error message buffer in external RAM (PSRAM).
+
+            This applies to buffers allocated in esp_websocket_client_init()
+            and, with ESP_WS_CLIENT_ENABLE_DYNAMIC_BUFFER, to buffers
+            allocated on each send and receive.
+
+            If PSRAM allocation fails, esp_websocket_client_init() returns NULL,
+            and with dynamic buffers the send or receive returns an error.
             There is no fallback to internal RAM.
 
     config ESP_WS_CLIENT_TASK_STACK_IN_EXT_RAM
