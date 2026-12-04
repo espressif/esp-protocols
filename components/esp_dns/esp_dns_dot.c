@@ -122,8 +122,8 @@ err_t dns_resolve_dot(const esp_dns_handle_t handle, const char *name, ip_addr_t
     query_size = esp_dns_create_query((uint8_t *)(dot_buffer + 2), sizeof(dot_buffer) - 2,
                                       name, rrtype, &handle->response_buffer.dns_response.id);
     if (query_size == -1) {
-        ESP_LOGE(TAG, "Error: Hostname too big");
-        return ERR_MEM;
+        ESP_LOGE(TAG, "Error: Invalid or too long hostname");
+        return ERR_ARG;
     }
 
     /* Prepends the 2-byte length field to DNS messages as required by RFC 7858 */

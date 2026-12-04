@@ -59,6 +59,12 @@ int lwip_hook_netconn_external_resolve(const char *name, ip_addr_t *addr, u8_t a
         return 1;
     }
 
+    /* Reject empty and overlong names before any resolver allocates a buffer. */
+    if (name[0] == '\0' || strlen(name) >= DNS_MAX_NAME_LENGTH) {
+        *err = ERR_ARG;
+        return 1;
+    }
+
     /* Check if name is already an IP address */
     if (ipaddr_aton(name, addr)) {
         *err = ERR_OK;
