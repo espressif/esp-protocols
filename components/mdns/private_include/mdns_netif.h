@@ -62,6 +62,14 @@ mdns_if_t mdns_priv_netif_get_other_interface(mdns_if_t tcpip_if);
  */
 esp_netif_t *mdns_priv_get_esp_netif(mdns_if_t tcpip_if);
 
+/**
+ * @brief Converts an esp_netif pointer to the internal mDNS interface index.
+ *
+ * @param esp_netif Pointer to the esp_netif handle
+ * @return Internal interface index in [0, MDNS_MAX_INTERFACES), or MDNS_MAX_INTERFACES if not found.
+ */
+mdns_if_t mdns_priv_get_if_from_netif(const esp_netif_t *esp_netif);
+
 #ifdef __cplusplus
 }
 #endif

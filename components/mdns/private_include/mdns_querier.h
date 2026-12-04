@@ -111,6 +111,14 @@ static inline void mdns_priv_query_update_result_ttl(mdns_result_t *r, uint32_t 
  */
 void mdns_priv_query_send(mdns_search_once_t *search, mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol);
 
+/**
+ * @brief Pack and send a list of query questions on the specified interface and protocol.
+ *
+ * Duplicate questions are deduplicated and packets exceeding MDNS_MAX_PACKET_SIZE are split automatically.
+ */
+void mdns_priv_query_send_questions(const mdns_out_question_t *questions, mdns_if_t tcpip_if,
+                                    mdns_ip_protocol_t ip_protocol);
+
 #ifdef __cplusplus
 }
 #endif
