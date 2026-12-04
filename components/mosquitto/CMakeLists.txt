@@ -71,20 +71,26 @@ set(m_srcs
         ${m_src_dir}/will_delay.c
         ${m_src_dir}/xtreport.c)
 
-idf_component_register(SRCS ${m_srcs}
-                            port/callbacks.c
-                            port/config.c
-                            port/signals.c
-                            port/broker.c
-                            port/mosq_time.c
-                            port/files.c
-                            port/net__esp_tls.c
-                            port/sysconf.c
+set(port_srcs
+        port/callbacks.c
+        port/config.c
+        port/signals.c
+        port/broker.c
+        port/mosq_time.c
+        port/files.c
+        port/net__esp_tls.c
+        port/sysconf.c)
+
+if(CONFIG_MOSQ_ALLOC_PREFER_SPIRAM)
+    list(APPEND port_srcs port/memory.c)
+endif()
+
+idf_component_register(SRCS ${m_srcs} ${port_srcs}
                     PRIV_INCLUDE_DIRS port/priv_include port/priv_include/sys ${m_dir} ${m_src_dir}
                                       ${m_incl_dir} ${m_lib_dir} ${m_deps_dir}
                     INCLUDE_DIRS ${m_incl_dir} port/include
                     REQUIRES esp-tls
-                    PRIV_REQUIRES sock_utils esp_timer)
+                    PRIV_REQUIRES sock_utils esp_timer heap)
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE "WITH_BROKER")
 if (CONFIG_MOSQ_ENABLE_SYS)
@@ -97,6 +103,15 @@ target_compile_options(${COMPONENT_LIB} PRIVATE "-Wno-format")
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mosquitto_unpwd_check")
 # Defer mux__cleanup until after post-loop Will delivery in port/broker.c
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mux__cleanup")
+
+if(CONFIG_MOSQ_ALLOC_PREFER_SPIRAM)
+    # Prefer PSRAM for broker allocations (see port/memory.c)
+    target_link_options(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=mosquitto__malloc"
+        "-Wl,--wrap=mosquitto__calloc"
+        "-Wl,--wrap=mosquitto__realloc"
+        "-Wl,--wrap=mosquitto__strdup")
+endif()
 
 if(${idf_target} STREQUAL "linux")
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=main")

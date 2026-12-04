@@ -9,6 +9,7 @@
 #include "mosquitto_broker_internal.h"
 #include "memory_mosq.h"
 #include "mosq_broker.h"
+#include "mqtt_protocol.h"
 #include <time.h>
 #include <sys/time.h>
 
@@ -134,6 +135,24 @@ static void mux_cleanup_deferred_run(void)
     }
 }
 
+static int validate_broker_limits(const struct mosq_broker_config *cfg)
+{
+    /* 65535 is treated as "unlimited" by mosquitto's conf parser, so it is not accepted here either */
+    if (cfg->max_inflight_messages >= UINT16_MAX) {
+        log__printf(NULL, MOSQ_LOG_ERR, "Error: max_inflight_messages must be < %d.", UINT16_MAX);
+        return MOSQ_ERR_INVAL;
+    }
+    if (cfg->max_packet_size > 0 && cfg->max_packet_size < 20) {
+        log__printf(NULL, MOSQ_LOG_ERR, "Error: Invalid max_packet_size value (%u).", (unsigned)cfg->max_packet_size);
+        return MOSQ_ERR_INVAL;
+    }
+    if (cfg->message_size_limit > MQTT_MAX_PAYLOAD) {
+        log__printf(NULL, MOSQ_LOG_ERR, "Error: Invalid message_size_limit value (%u).", (unsigned)cfg->message_size_limit);
+        return MOSQ_ERR_INVAL;
+    }
+    return MOSQ_ERR_SUCCESS;
+}
+
 int mosq_broker_run(struct mosq_broker_config *broker_config)
 {
 
@@ -148,6 +167,13 @@ int mosq_broker_run(struct mosq_broker_config *broker_config)
     gettimeofday(&tv, NULL);
 
     memset(&db, 0, sizeof(struct mosquitto_db));
+
+    /* Validate after clearing db, so that logging doesn't use a stale db.config from a previous run */
+    rc = validate_broker_limits(broker_config);
+    if (rc != MOSQ_ERR_SUCCESS) {
+        return rc;
+    }
+
     db.now_s = mosquitto_time();
     db.now_real_s = time(NULL);
 
@@ -163,6 +189,21 @@ int mosq_broker_run(struct mosq_broker_config *broker_config)
     }
     if (broker_config->handle_connect_cb) {
         g_mosq_connect_callback = broker_config->handle_connect_cb;
+    }
+    if (broker_config->max_queued_messages > 0) {
+        config.max_queued_messages = broker_config->max_queued_messages;
+    }
+    if (broker_config->max_queued_bytes > 0) {
+        config.max_queued_bytes = broker_config->max_queued_bytes;
+    }
+    if (broker_config->max_inflight_messages > 0) {
+        config.max_inflight_messages = (uint16_t)broker_config->max_inflight_messages;
+    }
+    if (broker_config->max_packet_size > 0) {
+        config.max_packet_size = broker_config->max_packet_size;
+    }
+    if (broker_config->message_size_limit > 0) {
+        config.message_size_limit = broker_config->message_size_limit;
     }
 
     db.config = &config;
