@@ -1199,7 +1199,7 @@ static int esp_websocket_client_send_close(esp_websocket_client_handle_t client,
 
 static void esp_websocket_client_task(void *pv)
 {
-    const int lock_timeout = portMAX_DELAY;
+    const TickType_t lock_timeout = portMAX_DELAY;
     esp_websocket_client_handle_t client = (esp_websocket_client_handle_t) pv;
     client->run = true;
 
