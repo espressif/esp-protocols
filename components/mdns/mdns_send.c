@@ -202,6 +202,7 @@ void mdns_priv_free_tx_packet(mdns_tx_packet_t *packet)
         q = next;
     }
     queueFree(mdns_out_answer_t, packet->answers);
+    queueFree(mdns_out_answer_t, packet->known_answers);
     queueFree(mdns_out_answer_t, packet->servers);
     queueFree(mdns_out_answer_t, packet->additional);
     mdns_mem_free(packet);
@@ -1344,6 +1345,88 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
     return 0;
 }
 
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+static bool append_known_ptr(uint8_t *packet, uint16_t *index, uint16_t *owner_offset, uint16_t *service_offset,
+                             const mdns_out_answer_t *a)
+{
+    // index & offset cursors are only updated after encoding a complete RR
+    uint16_t pos = *index;
+    uint16_t owner_pos = *owner_offset;
+    uint16_t service_pos = *service_offset;
+
+    if (owner_pos > 0) {
+        if (!mdns_utils_append_u16(packet, &pos, MDNS_NAME_REF | owner_pos)) {
+            return false;
+        }
+    } else {
+        owner_pos = pos;
+        if (a->custom_subtype && (!append_string(packet, &pos, a->custom_subtype) ||
+                                  !append_string(packet, &pos, MDNS_SUB_STR))) {
+            return false;
+        }
+        service_pos = pos;
+        if (!append_string(packet, &pos, a->custom_service) ||
+                !append_string(packet, &pos, a->custom_proto) ||
+                !append_string(packet, &pos, MDNS_UTILS_DEFAULT_DOMAIN) ||
+                !mdns_utils_append_u8(packet, &pos, 0)) {
+            return false;
+        }
+    }
+
+    if (!append_type(packet, &pos, MDNS_ANSWER_PTR, false, a->known_ttl)) {
+        return false;
+    }
+
+    uint16_t rdata = pos;
+    if (!append_string(packet, &pos, a->custom_instance) ||
+            !mdns_utils_append_u16(packet, &pos, MDNS_NAME_REF | service_pos)) {
+        return false;
+    }
+    set_u16(packet, rdata - 2, pos - rdata);
+
+    *index = pos;
+    *owner_offset = owner_pos;
+    *service_offset = service_pos;
+    return true;
+}
+
+static void dispatch_known_answers(mdns_tx_packet_t *p, uint8_t *packet, uint16_t index)
+{
+    const mdns_out_answer_t *a = p->known_answers;
+    uint16_t owner_offset = 0;
+    uint16_t service_offset = 0;
+
+    do {
+        uint16_t count = 0;
+        while (a) {
+            if (append_known_ptr(packet, &index, &owner_offset, &service_offset, a)) {
+                count++;
+            } else if (index != MDNS_HEAD_LEN) {
+                break;
+            }
+            // Advance on success, or skip an oversized abnormal record that cannot fit in even an empty packet
+            // (fail to append and index == MDNS_HEAD_LEN).
+            a = a->next;
+        }
+
+        set_u16(packet, MDNS_HEAD_FLAGS_OFFSET, p->flags | (a ? MDNS_FLAGS_DISTRIBUTED : 0));
+        set_u16(packet, MDNS_HEAD_ANSWERS_OFFSET, count);
+
+        DBG_TX_PACKET(p, packet, index);
+        mdns_priv_if_write(p->tcpip_if, p->ip_protocol, &p->dst, p->port, packet, index);
+
+        if (a) {
+            // RFC 6762 section 7.2: only the first datagram contains the question.
+            memset(packet, 0, MDNS_HEAD_LEN);
+            set_u16(packet, MDNS_HEAD_ID_OFFSET, p->id);
+            index = MDNS_HEAD_LEN;
+            owner_offset = 0;
+            service_offset = 0;
+        }
+    } while (a);
+}
+#endif
+
 /**
  * @brief  sends a packet
  *
@@ -1370,6 +1453,12 @@ void mdns_priv_dispatch_tx_packet(mdns_tx_packet_t *p)
         q = q->next;
     }
     set_u16(packet, MDNS_HEAD_QUESTIONS_OFFSET, count);
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+    if (p->known_answers) {
+        dispatch_known_answers(p, packet, index);
+        return;
+    }
+#endif
 
     count = 0;
     a = p->answers;

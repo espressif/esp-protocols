@@ -147,7 +147,7 @@ void setup_cmock(void)
     mdns_priv_pcb_send_bye_service_CMockIgnore();
     mdns_priv_pcb_check_probing_services_CMockIgnore();
     mdns_priv_pcb_is_after_probing_IgnoreAndReturn(true);
-    mdsn_priv_pcb_is_inited_IgnoreAndReturn(false);
+    mdns_priv_pcb_is_inited_IgnoreAndReturn(false);
 }
 
 static void test_browse_add_delete_sequence(void)

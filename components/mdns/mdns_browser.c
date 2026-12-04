@@ -12,6 +12,7 @@
 #include "mdns_querier.h"
 #include "mdns_responder.h"
 #include "mdns_netif.h"
+#include "mdns_pcb.h"
 #include "mdns_service.h"
 #include "esp_log.h"
 #include "mdns_cache.h"
@@ -19,10 +20,23 @@
 #define MDNS_CACHE_RECORD_BROWSE_SHARED (mdns_cache_record_mask_t) \
                                         (MDNS_CACHE_RECORD_SRV | MDNS_CACHE_RECORD_TXT | MDNS_CACHE_RECORD_ADDR)
 #define MDNS_SUBTYPE_MAX_LEN 63
+#define MDNS_BROWSE_QUERY_MIN_INTERVAL_US 1000000LL
+#define MDNS_BROWSE_QUERY_EXTRA_ROUNDS 2
 
 static const char *TAG = "mdns_browser";
 
 static mdns_browse_t *s_browse;
+static int64_t s_next_retry_us;
+
+/**
+ * @brief Update @ref s_next_retry_us
+ */
+static void update_retry_due(int64_t due_us)
+{
+    if (s_next_retry_us == 0 || due_us < s_next_retry_us) {
+        s_next_retry_us = due_us;
+    }
+}
 
 /**
  * @brief  Browse action
@@ -71,12 +85,13 @@ static void browse_item_free(mdns_browse_t *browse)
 }
 
 /**
- * @brief   Send a query packet for browsing.
+ * @brief  Send a query packet to specific interface and protocol for browsing.
+ * @return false if provided interface and protocol is not initiated, true otherwise
  */
-static void browse_send(mdns_browse_t *browse, mdns_if_t interface, mdns_ip_protocol_t ip_protocol)
+static bool browse_send(mdns_browse_t *browse, mdns_if_t interface, mdns_ip_protocol_t ip_protocol)
 {
-    if (!browse || browse->state != BROWSE_RUNNING) {
-        return;
+    if (!browse || browse->state != BROWSE_RUNNING || !mdns_priv_pcb_is_inited(interface, ip_protocol)) {
+        return false;
     }
 
     uint16_t record_type = 0;
@@ -98,7 +113,7 @@ static void browse_send(mdns_browse_t *browse, mdns_if_t interface, mdns_ip_prot
         record_type = MDNS_TYPE_AAAA;
         break;
     default:
-        return;
+        return false;
     }
 
     mdns_search_once_t search = {
@@ -108,22 +123,43 @@ static void browse_send(mdns_browse_t *browse, mdns_if_t interface, mdns_ip_prot
         .service = browse->service,
         .proto = browse->proto,
         .subtype = browse->subtype,
+        .use_cached_known_answers = true,
     };
 
     mdns_priv_query_send(&search, interface, ip_protocol);
+    return true;
+}
+
+static void browse_send_initial(mdns_browse_t *browse, mdns_if_t interface, mdns_ip_protocol_t ip_protocol, int64_t now_us)
+{
+    mdns_browse_retry_t *retry = &browse->retry_items[interface][(size_t)ip_protocol];
+    if (browse_send(browse, interface, ip_protocol)) {
+        retry->rounds = MDNS_BROWSE_QUERY_EXTRA_ROUNDS;
+        retry->due_us = now_us + MDNS_BROWSE_QUERY_MIN_INTERVAL_US;
+        update_retry_due(retry->due_us);
+    } else {
+        retry->rounds = 0;
+        retry->due_us = 0;
+    }
 }
 
 void mdns_priv_browse_send_by_ip_protocol(mdns_if_t mdns_if, mdns_ip_protocol_t ip_protocol)
 {
+    if (mdns_if >= MDNS_MAX_INTERFACES || ip_protocol >= MDNS_IP_PROTOCOL_MAX) {
+        return;
+    }
+
+    int64_t now_us = esp_timer_get_time();
     for (mdns_browse_t *browse = s_browse; browse; browse = browse->next) {
         if (browse->state == BROWSE_RUNNING) {
-            browse_send(browse, mdns_if, ip_protocol);
+            browse_send_initial(browse, mdns_if, ip_protocol, now_us);
         }
     }
 }
 
 void mdns_priv_browse_free(void)
 {
+    s_next_retry_us = 0;
     while (s_browse) {
         mdns_browse_t *b = s_browse;
         s_browse = s_browse->next;
@@ -410,7 +446,20 @@ static mdns_browse_t *browse_init(const char *instance, const char *service, con
 }
 
 /**
- * @brief Replay cached results and send queries after registering a callback.
+ * @brief Send browse queries to all interfaces and protocols.
+ */
+static void browse_send_all(mdns_browse_t *browse)
+{
+    int64_t now_us = esp_timer_get_time();
+    for (uint8_t interface_idx = 0; interface_idx < MDNS_MAX_INTERFACES; interface_idx++) {
+        for (uint8_t protocol_idx = 0; protocol_idx < MDNS_IP_PROTOCOL_MAX; protocol_idx++) {
+            browse_send_initial(browse, (mdns_if_t) interface_idx, (mdns_ip_protocol_t) protocol_idx, now_us);
+        }
+    }
+}
+
+/**
+ * @brief  Set a new browse to running state and schedule retry query.
  */
 static void browse_start(mdns_browse_t *browse, mdns_browse_handler_list_t *handler_item)
 {
@@ -423,10 +472,39 @@ static void browse_start(mdns_browse_t *browse, mdns_browse_handler_list_t *hand
     if (mdns_priv_cache_notify_browse(browse, handler_item) != ESP_OK) {
         ESP_LOGW(TAG, "Fails to notify browse on registration");
     }
+    browse_send_all(browse);
+}
 
-    for (uint8_t interface_idx = 0; interface_idx < MDNS_MAX_INTERFACES; interface_idx++) {
-        for (uint8_t protocol_idx = 0; protocol_idx < MDNS_IP_PROTOCOL_MAX; protocol_idx++) {
-            browse_send(browse, (mdns_if_t) interface_idx, (mdns_ip_protocol_t) protocol_idx);
+void mdns_priv_browse_process_retry_due(int64_t now_us)
+{
+    if (s_next_retry_us == 0 || now_us < s_next_retry_us) {
+        return;
+    }
+    s_next_retry_us = 0;
+
+    for (mdns_browse_t *b = s_browse; b; b = b->next) {
+        if (b->state != BROWSE_RUNNING) {
+            continue;
+        }
+
+        for (uint8_t interface_idx = 0; interface_idx < MDNS_MAX_INTERFACES; interface_idx++) {
+            for (uint8_t protocol_idx = 0; protocol_idx < MDNS_IP_PROTOCOL_MAX; protocol_idx++) {
+                mdns_browse_retry_t *retry = &b->retry_items[interface_idx][protocol_idx];
+                if (retry->rounds == 0) {
+                    continue;
+                }
+
+                if (now_us >= retry->due_us) {
+                    if (!browse_send(b, (mdns_if_t) interface_idx, (mdns_ip_protocol_t) protocol_idx) || --retry->rounds == 0) {
+                        retry->rounds = 0;
+                        retry->due_us = 0;
+                        continue;
+                    } else {
+                        retry->due_us = now_us + MDNS_BROWSE_QUERY_MIN_INTERVAL_US;
+                    }
+                }
+                update_retry_due(retry->due_us);
+            }
         }
     }
 }
