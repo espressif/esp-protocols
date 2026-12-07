@@ -401,6 +401,8 @@ void mdns_test_tear_down(void)
 void setup_cmock(void)
 {
     mdns_priv_browse_has_hostname_IgnoreAndReturn(false);
+    mdns_priv_browse_has_service_IgnoreAndReturn(false);
+    mdns_priv_browse_has_subtype_IgnoreAndReturn(false);
     mdns_priv_browse_update_from_cache_Stub(browse_update_callback);
     mdns_priv_browse_notify_record_removed_from_cache_Stub(browse_goodbye_callback);
 
@@ -675,6 +677,7 @@ static void test_cache_addr_add_repeat_update_remove(void)
     TEST_ASSERT_EQUAL_size_t(0, s_observer.address_count);
 
     assert_memory(baseline_s7);
+    mdns_priv_browse_has_service_IgnoreAndReturn(false);
 }
 
 static void test_cache_record_order_and_result_projection(void)

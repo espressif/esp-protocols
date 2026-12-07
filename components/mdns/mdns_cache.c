@@ -22,6 +22,8 @@ static mdns_cache_entry_t *s_cache;
 static mdns_cache_expiry_t *s_expiry;
 static bool s_sync_pending;
 
+static bool cache_record_has_consumer(const mdns_cache_expiry_t *node);
+
 static inline int64_t calc_expiration_time_us(uint32_t ttl)
 {
     return esp_timer_get_time() + (int64_t)ttl * MDNS_US_PER_SEC;
@@ -104,7 +106,10 @@ static void expiry_schedule(mdns_cache_record_mask_t record_mask, mdns_cache_ent
     }
 
     // If expiration time is extended, we can start the traverse from current node; otherwise start from the beginning.
-    const int64_t new_expiration_time_us = ttl == 0 ? 0 : calc_expiration_time_us(ttl);
+    // Temporary workaround until proactive pre-expiration cache refresh is implemented:
+    // keep subscribed records alive unless removed via TTL=0 goodbye or consumer removal.
+    const int64_t new_expiration_time_us = (ttl == 0) ? 0
+                                           : (cache_record_has_consumer(node) ? INT64_MAX : calc_expiration_time_us(ttl));
     const bool extended = new_expiration_time_us > node->expires_at_us && node->queued;
     node->expires_at_us = new_expiration_time_us;
     if (!extended) {
@@ -1031,14 +1036,27 @@ void mdns_priv_cache_remove_expired_records(int64_t now_us)
         return;
     }
 
+    mdns_cache_expiry_t *deferred_head = NULL;
+    mdns_cache_expiry_t **deferred_tail = &deferred_head;
+
     while (s_expiry && s_expiry->expires_at_us <= now_us) {
         mdns_cache_expiry_t *node = s_expiry;
+        s_expiry = s_expiry->next;
+
+        // Temporary workaround: keep non-goodbye records alive if a consumer subscribed after caching.
+        if (node->expires_at_us != 0 && cache_record_has_consumer(node)) {
+            node->expires_at_us = INT64_MAX;
+            node->next = NULL;
+            *deferred_tail = node;
+            deferred_tail = &node->next;
+            continue;
+        }
+
         mdns_cache_addr_t *addr = node->addr;
         mdns_cache_subtype_t *subtype = node->subtype;
         mdns_cache_entry_t *entry = node->entry;
         mdns_service_cache_t *service = node->service;
         mdns_cache_record_mask_t record = node->record_mask;
-        s_expiry = s_expiry->next;
 
         switch (record) {
         case MDNS_CACHE_RECORD_PTR:
@@ -1114,6 +1132,14 @@ void mdns_priv_cache_remove_expired_records(int64_t now_us)
             service_cache_mark_sync_out(service, MDNS_CACHE_UPDATED, record);
         }
         mdns_mem_free(node);
+    }
+
+    if (deferred_head) {
+        mdns_cache_expiry_t **link = &s_expiry;
+        while (*link) {
+            link = &(*link)->next;
+        }
+        *link = deferred_head;
     }
 }
 
