@@ -18,6 +18,7 @@ typedef void *StackType_t;
 typedef void *StaticTask_t;
 
 void vTaskDelay(const TickType_t xTicksToDelay);
+#define taskYIELD() vTaskDelay(0)
 
 void xTaskNotifyGive(TaskHandle_t task);
 

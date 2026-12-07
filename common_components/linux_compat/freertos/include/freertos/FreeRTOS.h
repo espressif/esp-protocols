@@ -19,6 +19,7 @@
 
 #define portTICK_PERIOD_MS 1
 #define portMAX_DELAY ( TickType_t ) 0xffffffffUL
+#define configTICK_RATE_HZ 1000
 
 typedef void *QueueHandle_t;
 typedef QueueHandle_t SemaphoreHandle_t;
