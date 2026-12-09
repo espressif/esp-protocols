@@ -255,8 +255,8 @@ err_t dns_resolve_doh(const esp_dns_handle_t handle, const char *name, ip_addr_t
     /* Create DNS query in wire format */
     size_t query_size = esp_dns_create_query(buffer_qry, sizeof(buffer_qry), name, rrtype, &handle->response_buffer.dns_response.id);
     if (query_size == -1) {
-        ESP_LOGE(TAG, "Error: Hostname too big");
-        err = ERR_MEM;
+        ESP_LOGE(TAG, "Error: Invalid or too long hostname");
+        err = ERR_ARG;
         goto cleanup;
     }
 
