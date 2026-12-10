@@ -1,8 +1,18 @@
 menu "libsrtp (libsrtp)"
 
-    # The ESP-IDF port wires libsrtp's crypto exclusively through mbedTLS
-    # (AES-CM, AES-GCM, HMAC-SHA1). No Kconfig knob — the alternative
-    # backends (OpenSSL, NSS, WolfSSL) aren't built in this component.
+    # The ESP-IDF port wires libsrtp's ciphers (AES-CM, AES-GCM) through
+    # mbedTLS. HMAC-SHA1 goes through mbedTLS too, unless SRTP2_HMAC_MBEDTLS
+    # is off. The other backends (OpenSSL, NSS, WolfSSL) aren't built.
+
+    config SRTP2_HMAC_MBEDTLS
+        bool "HMAC-SHA1 through mbedTLS"
+        default y
+        depends on MBEDTLS_SHA1_C
+        help
+            Authenticate SRTP packets with mbedTLS, which uses the SHA
+            accelerator where the chip has one. When disabled, or when mbedTLS
+            is built without SHA-1, libsrtp's built-in software HMAC-SHA1 is
+            used instead.
 
     config SRTP2_LOG_RTP_TRACE
         bool "Enable verbose RTP trace logging"

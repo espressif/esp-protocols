@@ -15,21 +15,27 @@ set(SRTP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/libsrtp")
 # on). Re-port from upstream when bumping the libsrtp submodule.
 set(SRTP_PORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/port")
 
+# Crypto: the mbedTLS backend, as upstream builds it with ENABLE_MBEDTLS. Each
+# built-in file defines the same symbols as its mbedTLS twin, so only one of a
+# pair is built. HMAC-SHA1 uses the built-in hmac.c and sha1.c when
+# SRTP2_HMAC_MBEDTLS is off.
+if(CONFIG_SRTP2_HMAC_MBEDTLS)
+    set(SRTP_HMAC_SRCS "${SRTP_ROOT}/crypto/hash/hmac_mbedtls.c")
+else()
+    set(SRTP_HMAC_SRCS "${SRTP_ROOT}/crypto/hash/hmac.c" "${SRTP_ROOT}/crypto/hash/sha1.c")
+endif()
+
 idf_component_register(
     SRCS "${SRTP_ROOT}/srtp/srtp.c"
         "${SRTP_ROOT}/crypto/cipher/aes_gcm_mbedtls.c"
         "${SRTP_ROOT}/crypto/cipher/aes_icm_mbedtls.c"
-        "${SRTP_ROOT}/crypto/cipher/aes_icm.c"
-        "${SRTP_ROOT}/crypto/cipher/aes.c"
         "${SRTP_ROOT}/crypto/cipher/cipher.c"
         "${SRTP_ROOT}/crypto/cipher/cipher_test_cases.c"
         "${SRTP_ROOT}/crypto/cipher/null_cipher.c"
         "${SRTP_ROOT}/crypto/hash/auth.c"
-        "${SRTP_ROOT}/crypto/hash/hmac.c"
-        "${SRTP_ROOT}/crypto/hash/hmac_mbedtls.c"
+        ${SRTP_HMAC_SRCS}
         "${SRTP_ROOT}/crypto/hash/auth_test_cases.c"
         "${SRTP_ROOT}/crypto/hash/null_auth.c"
-        "${SRTP_ROOT}/crypto/hash/sha1.c"
         "${SRTP_PORT_DIR}/crypto_kernel.c"     # replaces ${SRTP_ROOT}/crypto/kernel/crypto_kernel.c
         "${SRTP_ROOT}/crypto/kernel/alloc.c"
         "${SRTP_ROOT}/crypto/kernel/err.c"
