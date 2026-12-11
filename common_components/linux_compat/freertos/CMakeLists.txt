@@ -4,8 +4,8 @@ idf_build_get_property(idf_target IDF_TARGET)
 set(freertos_linux_port "${idf_path}/components/freertos/FreeRTOS-Kernel/portable/linux")
 set(coop_syscalls "${freertos_linux_port}/utils/linux_port_coop_syscalls.c")
 
-# Blocking host syscalls stall the FreeRTOS Linux simulator; redirect a small
-# set of libc entry points to the IDF cooperative layer via linker wrap.
+# Route a small set of libc entry points straight to the kernel via linker wrap
+# (tasks are host pthreads, so a blocking call only blocks its own task).
 # open/write/mkdir bypass IDF VFS so libgcov can write .gcda on host.
 set(coop_wrap_functions socket accept fcntl close send read poll open write mkdir)
 

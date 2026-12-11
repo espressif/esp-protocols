@@ -10,23 +10,18 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
-#include "esp_private/freertos_linux_coop_syscalls.h"
-
-static void __attribute__((constructor)) freertos_linux_coop_linker_wrap_init(void)
-{
-    freertos_linux_coop_syscalls_init();
-}
-
+/* Straight to the kernel: IDF VFS is never initialized here (no IDF startup), so its close/fcntl/read fail with EBADF */
 int __wrap_socket(int domain, int type, int protocol)
 {
-    return freertos_linux_coop_socket(domain, type, protocol);
+    return (int)syscall(SYS_socket, domain, type, protocol);
 }
 
 int __wrap_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen)
 {
-    return freertos_linux_coop_accept(sockfd, addr, addrlen);
+    return (int)syscall(SYS_accept, sockfd, addr, addrlen);
 }
 
 int __wrap_fcntl(int fd, int cmd, ...)
@@ -67,27 +62,28 @@ int __wrap_fcntl(int fd, int cmd, ...)
     default:
         break;
     }
-    return freertos_linux_coop_fcntl(fd, cmd, arg);
+    return (int)syscall(SYS_fcntl, fd, cmd, arg);
 }
 
 int __wrap_close(int fd)
 {
-    return freertos_linux_coop_close(fd);
+    return (int)syscall(SYS_close, fd);
 }
 
 ssize_t __wrap_send(int sockfd, const void *buf, size_t len, int flags)
 {
-    return freertos_linux_coop_send(sockfd, buf, len, flags);
+    return (ssize_t)syscall(SYS_sendto, sockfd, buf, len, flags, NULL, 0);
 }
 
 ssize_t __wrap_read(int fd, void *buf, size_t count)
 {
-    return freertos_linux_coop_read(fd, buf, count);
+    return (ssize_t)syscall(SYS_read, fd, buf, count);
 }
 
 int __wrap_poll(struct pollfd *fds, nfds_t nfds, int timeout)
 {
-    return freertos_linux_coop_poll(fds, nfds, timeout);
+    struct timespec ts = { .tv_sec = timeout / 1000, .tv_nsec = (timeout % 1000) * 1000000L };
+    return (int)syscall(SYS_ppoll, fds, nfds, timeout < 0 ? NULL : &ts, NULL, 0);
 }
 
 /*
