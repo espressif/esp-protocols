@@ -173,11 +173,27 @@ void mdns_priv_cache_remove_expired_records(int64_t now_us);
  *
  * @param now_us The current time in microseconds from esp_timer_get_time().
  *
- * @note This function scans through s_expiry and sets the expiration time of unsubscribed records to
- *       `min(expires_at_us, now_us + MDNS_CACHE_UNSUBSCRIBED_GRACE_SEC * MDNS_US_PER_SEC)`.
+ * @note This function scans through s_expiry, sets `refresh_state` and `next_action_us` of unsubscribed records to
+ *       `MDNS_CACHE_REFRESH_EXPIRE` and min(original expiration time, `now_us + MDNS_CACHE_UNSUBSCRIBED_GRACE_SEC * MDNS_US_PER_SEC`).
  *       Finally cleaned up in service task by `mdns_priv_cache_remove_expired_records()`.
  */
 void mdns_priv_cache_trim_unsubscribed_records(int64_t now_us);
+
+/**
+ * @brief Reschedule pre-expiration refresh for expiring cache records that now have active consumers.
+ *
+ * @param now_us The current time in microseconds from esp_timer_get_time().
+ *
+ * @note Called when a browse becomes active, symmetric to `mdns_priv_cache_trim_unsubscribed_records()`.
+ */
+void mdns_priv_cache_reschedule_subscribed_records(int64_t now_us);
+
+/**
+ * @brief Send refresh queries for subscribed records reaching 80/85/90/95% of TTL.
+ *
+ * @param now_us The current time in microseconds from esp_timer_get_time().
+ */
+void mdns_priv_cache_refresh_records(int64_t now_us);
 
 /**
  * @brief Clear all cache entries.

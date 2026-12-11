@@ -466,8 +466,13 @@ static void browse_start(mdns_browse_t *browse, mdns_browse_handler_list_t *hand
     if (!browse || browse->state == BROWSE_OFF || !handler_item || handler_item->state != BROWSE_INIT) {
         return;
     }
+    const bool newly_running = (browse->state != BROWSE_RUNNING);
     browse->state = BROWSE_RUNNING;
     handler_item->state = BROWSE_RUNNING;
+
+    if (newly_running) {
+        mdns_priv_cache_reschedule_subscribed_records(esp_timer_get_time());
+    }
 
     if (mdns_priv_cache_notify_browse(browse, handler_item) != ESP_OK) {
         ESP_LOGW(TAG, "Fails to notify browse on registration");

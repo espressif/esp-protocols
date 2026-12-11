@@ -20,6 +20,7 @@
 #include "mdns_service.h"
 
 static const char *TAG = "mdns_querier";
+static const char *MDNS_SUB_STR = "_sub";
 static mdns_search_once_t *s_search_once;
 
 static esp_err_t send_search_action(mdns_action_type_t type, mdns_search_once_t *search);
@@ -452,6 +453,122 @@ void mdns_priv_query_send(mdns_search_once_t *search, mdns_if_t tcpip_if, mdns_i
         mdns_priv_dispatch_tx_packet(packet);
         mdns_priv_free_tx_packet(packet);
     }
+}
+
+/**
+ * @brief Check if two `mdns_out_question_t` items are identical.
+ */
+static bool out_question_matches(const mdns_out_question_t *a, const mdns_out_question_t *b)
+{
+    return a->type == b->type
+           && a->unicast == b->unicast
+           && mdns_utils_str_case_equal_nullable(a->host, b->host)
+           && mdns_utils_str_case_equal_nullable(a->service, b->service)
+           && mdns_utils_str_case_equal_nullable(a->proto, b->proto)
+           && mdns_utils_str_case_equal_nullable(a->domain, b->domain)
+           && mdns_utils_str_case_equal_nullable(a->subtype, b->subtype);
+}
+/**
+ * @brief Check if an `mdns_out_question_t` item identical to `question` is in the list.
+ */
+static bool out_question_exists(const mdns_out_question_t *list, const mdns_out_question_t *question)
+{
+    for (const mdns_out_question_t *it = list; it; it = it->next) {
+        if (out_question_matches(it, question)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static size_t estimate_question_wire_len(const mdns_out_question_t *q)
+{
+    // Root null label (1) + QTYPE (2) + QCLASS (2)
+    size_t len = MDNS_DNS_ROOT_LABEL_SIZE + MDNS_QUESTION_FOOTER_SIZE;
+    if (!mdns_utils_str_null_or_empty(q->subtype)) {
+        len += strlen(q->subtype) + MDNS_DNS_LABEL_LEN_SIZE + strlen(MDNS_SUB_STR) + MDNS_DNS_LABEL_LEN_SIZE;
+    } else if (!mdns_utils_str_null_or_empty(q->host)) {
+        len += strlen(q->host) + MDNS_DNS_LABEL_LEN_SIZE;
+    }
+    if (!mdns_utils_str_null_or_empty(q->service)) {
+        len += strlen(q->service) + MDNS_DNS_LABEL_LEN_SIZE;
+    }
+    if (!mdns_utils_str_null_or_empty(q->proto)) {
+        len += strlen(q->proto) + MDNS_DNS_LABEL_LEN_SIZE;
+    }
+    const char *domain = mdns_utils_str_null_or_empty(q->domain) ? MDNS_UTILS_DEFAULT_DOMAIN : q->domain;
+    len += strlen(domain) + MDNS_DNS_LABEL_LEN_SIZE;
+    return len;
+}
+
+static void dispatch_and_free_query_packet(mdns_tx_packet_t **packet_ptr)
+{
+    if (!packet_ptr || !*packet_ptr) {
+        return;
+    }
+    mdns_priv_dispatch_tx_packet(*packet_ptr);
+    mdns_priv_free_tx_packet(*packet_ptr);
+    *packet_ptr = NULL;
+}
+
+void mdns_priv_query_send_questions(const mdns_out_question_t *questions, mdns_if_t tcpip_if,
+                                    mdns_ip_protocol_t ip_protocol)
+{
+    if (!questions || !mdns_priv_pcb_is_inited(tcpip_if, ip_protocol)) {
+        return;
+    }
+
+    mdns_tx_packet_t *packet = NULL;
+    mdns_out_question_t **packet_question_tail = NULL;
+    size_t estimated_len = 0;
+    uint8_t question_count = 0;
+
+    for (const mdns_out_question_t *src = questions; src; src = src->next) {
+        mdns_out_question_t normalized = *src;
+        normalized.next = NULL;
+        normalized.own_dynamic_memory = false;
+        if (mdns_utils_str_null_or_empty(normalized.domain)) {
+            normalized.domain = MDNS_UTILS_DEFAULT_DOMAIN;
+        }
+
+        if (packet && out_question_exists(packet->questions, &normalized)) {
+            continue;
+        }
+
+        const size_t q_len = estimate_question_wire_len(&normalized);
+        if (MDNS_HEAD_LEN + q_len > MDNS_MAX_PACKET_SIZE) {
+            continue;
+        }
+
+        if (packet && (estimated_len + q_len > MDNS_MAX_PACKET_SIZE || question_count == UINT8_MAX)) {
+            dispatch_and_free_query_packet(&packet);
+            estimated_len = 0;
+            question_count = 0;
+        }
+
+        if (!packet) {
+            packet = mdns_priv_alloc_packet(tcpip_if, ip_protocol);
+            if (!packet) {
+                return;
+            }
+            packet_question_tail = &packet->questions;
+            estimated_len = MDNS_HEAD_LEN;
+            question_count = 0;
+        }
+
+        mdns_out_question_t *q = (mdns_out_question_t *)mdns_mem_calloc(1, sizeof(mdns_out_question_t));
+        if (!q) {
+            HOOK_MALLOC_FAILED;
+            break;
+        }
+        *q = normalized;
+        *packet_question_tail = q;
+        packet_question_tail = &q->next;
+        estimated_len += q_len;
+        question_count++;
+    }
+
+    dispatch_and_free_query_packet(&packet);
 }
 
 /**
