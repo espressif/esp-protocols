@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.9.0](https://github.com/espressif/esp-protocols/commits/websocket-v1.9.0)
+
+### Major changes
+
+- a connection that fails during the closing handshake (after close(), or while receiving a server CLOSE) now reports WEBSOCKET_EVENT_CLOSED (1006) instead of WEBSOCKET_EVENT_DISCONNECTED ([finish failed close as CLOSED instead of reconnecting](https://github.com/espressif/esp-protocols/commit/fbfb7382))
+
+### Features
+
+- add PSRAM allocation options ([25129502](https://github.com/espressif/esp-protocols/commit/25129502))
+
+### Bug Fixes
+
+- finish failed close as CLOSED instead of reconnecting ([fbfb7382](https://github.com/espressif/esp-protocols/commit/fbfb7382))
+- use TickType_t for the task lock timeout ([a9a256d4](https://github.com/espressif/esp-protocols/commit/a9a256d4))
+- wait for the whole hexdump line in the target pytest ([77cbeca2](https://github.com/espressif/esp-protocols/commit/77cbeca2))
+- convert the TX lock timeout from ms to ticks ([bbd75359](https://github.com/espressif/esp-protocols/commit/bbd75359))
+- stop reading frame after abort from DATA handler ([1f9249ed](https://github.com/espressif/esp-protocols/commit/1f9249ed))
+- free cfg->host before reassignment to prevent memory leak ([d3c20d39](https://github.com/espressif/esp-protocols/commit/d3c20d39))
+
 ## [1.8.0](https://github.com/espressif/esp-protocols/commits/websocket-v1.8.0)
 
 ### Features
@@ -51,7 +70,7 @@
 
 ### Features
 
-- add WEBSOCKET_EVENT_HEADER_RECEIVED (#827) ([18f0d028](https://github.com/espressif/esp-protocols/commit/18f0d028), [#715](https://github.com/espressif/esp-protocols/issues/715))
+- add WEBSOCKET_EVENT_HEADER_RECEIVED (#827) ([18f0d028](https://github.com/espressif/esp-protocols/commit/18f0d028))
 - enhance example with docs, pytest setup, and standalone test server     - Add comprehensive README with TOC and quick start     - Add pytest setup and certificate generation scripts     - Add standalone WebSocket test server with TLS support     - Add troubleshooting and multiple testing approaches ([cad527d2](https://github.com/espressif/esp-protocols/commit/cad527d2))
 - Add websocket HTTP redirect ([ce1560ac](https://github.com/espressif/esp-protocols/commit/ce1560ac))
 
@@ -189,7 +208,7 @@
 - esp_websocket_client client allow sending 0 byte packets ([b5177cb](https://github.com/espressif/esp-protocols/commit/b5177cb))
 - Cleaned up printf/format warnings (-Wno-format) ([e085826](https://github.com/espressif/esp-protocols/commit/e085826))
 - Added unit tests to CI + minor fix to pass it ([c974c14](https://github.com/espressif/esp-protocols/commit/c974c14))
-- Reintroduce missing CHANGELOGs ([200cbb3](https://github.com/espressif/esp-protocols/commit/200cbb3), [#235](https://github.com/espressif/esp-protocols/issues/235))
+- Reintroduce missing CHANGELOGs ([200cbb3](https://github.com/espressif/esp-protocols/commit/200cbb3))
 
 ### Updated
 
