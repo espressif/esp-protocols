@@ -21,26 +21,51 @@ set(LWS_WITH_EXPORT_LWSTARGETS OFF CACHE BOOL "Export libwebsockets CMake target
 set(LWS_WITH_MBEDTLS ON CACHE BOOL "Use mbedTLS (>=2.0) replacement for OpenSSL.")
 set(LWS_WITH_JPEG OFF CACHE BOOL "Enable stateful JPEG stream decoder")
 
-# Kconfig-driven libwebsockets options. Defaults preserve the previous
-# behaviour (extensions off, file_ops on, threadpool off) so existing
-# consumers see no change. See Kconfig for help text and per-knob rationale.
-if(CONFIG_LWS_WITH_EXTENSIONS)
-    set(LWS_WITHOUT_EXTENSIONS OFF CACHE INTERNAL "Compile with extensions")
-else()
-    set(LWS_WITHOUT_EXTENSIONS ON  CACHE INTERNAL "Don't compile with extensions")
-endif()
+# Copy a Kconfig choice into one or more lws build options. CACHE INTERNAL overrides
+# lws's own option() default and follows menuconfig changes on the next build.
+function(lws_set kconfig)
+    foreach(opt ${ARGN})
+        if(CONFIG_${kconfig})
+            set(${opt} ON CACHE INTERNAL "From CONFIG_${kconfig}")
+        else()
+            set(${opt} OFF CACHE INTERNAL "From CONFIG_${kconfig}")
+        endif()
+    endforeach()
+endfunction()
 
-if(CONFIG_LWS_WITH_FILE_OPS)
-    set(LWS_WITH_FILE_OPS ON  CACHE INTERNAL "Support file operations vfs")
-else()
-    set(LWS_WITH_FILE_OPS OFF CACHE INTERNAL "Drop file operations vfs")
-endif()
+# The same for lws's LWS_WITHOUT_* options, which take the opposite value.
+function(lws_set_inverted kconfig)
+    foreach(opt ${ARGN})
+        if(CONFIG_${kconfig})
+            set(${opt} OFF CACHE INTERNAL "From CONFIG_${kconfig}")
+        else()
+            set(${opt} ON CACHE INTERNAL "From CONFIG_${kconfig}")
+        endif()
+    endforeach()
+endfunction()
 
-if(CONFIG_LWS_WITH_THREADPOOL)
-    set(LWS_WITH_THREADPOOL ON  CACHE INTERNAL "Managed worker thread pool support")
-else()
-    set(LWS_WITH_THREADPOOL OFF CACHE INTERNAL "No worker thread pool")
-endif()
+lws_set_inverted(LWS_WITH_CLIENT     LWS_WITHOUT_CLIENT)
+lws_set_inverted(LWS_WITH_SERVER     LWS_WITHOUT_SERVER)
+lws_set_inverted(LWS_WITH_EXTENSIONS LWS_WITHOUT_EXTENSIONS)
+lws_set(LWS_WITH_HTTP2          LWS_WITH_HTTP2)
+lws_set(LWS_ROLE_MQTT           LWS_ROLE_MQTT)
+lws_set(LWS_WITH_HTTP_AUTH      LWS_WITH_HTTP_BASIC_AUTH LWS_WITH_HTTP_DIGEST_AUTH)
+lws_set(LWS_WITH_FILE_OPS       LWS_WITH_FILE_OPS)
+# lws turns Secure Streams back on whenever its HTML parser (LHP) is built, and the
+# display-list objects (DLO) build on LHP, so the three go together.
+lws_set(LWS_WITH_SECURE_STREAMS LWS_WITH_SECURE_STREAMS LWS_WITH_LHP LWS_WITH_DLO)
+lws_set(LWS_WITH_IMAGE_DECODERS LWS_WITH_UPNG LWS_WITH_GZINFLATE)
+lws_set(LWS_WITH_SYS_ASYNC_DNS  LWS_WITH_SYS_ASYNC_DNS)
+lws_set(LWS_WITH_THREADPOOL     LWS_WITH_THREADPOOL)
+lws_set(LWS_WITH_NO_LOGS        LWS_WITH_NO_LOGS)
+
+# HTTP/3 needs a QUIC-capable mbedTLS, which IDF does not ship: lws's own probe
+# drops it on every target, with a warning. Set it off up front instead.
+set(LWS_WITH_HTTP3 OFF CACHE INTERNAL "No QUIC-capable mbedTLS in IDF")
+set(LWS_ROLE_QUIC OFF CACHE INTERNAL "No QUIC-capable mbedTLS in IDF")
+# lws's TLS code (lws_x509_cert_fingerprint) calls the generic hash API whatever
+# the options, so keep the generic crypto layer even without digest authentication.
+set(LWS_WITH_GENCRYPTO ON CACHE INTERNAL "Needed by lws's TLS code")
 
 # Custom HTTP header support (lws_hdr_custom_*) is applied as a compile definition
 # after add_subdirectory() below: lws's option(LWS_WITH_CUSTOM_HEADERS) is gated
@@ -125,6 +150,45 @@ endif()
 set(DISABLE_WERROR ON CACHE BOOL "lws: don't treat warnings as errors" FORCE)
 
 add_subdirectory(libwebsockets)
+
+# lws can overrule a setting: its platform rules and option dependencies win over the
+# cache (it never builds extensions on FreeRTOS, for example). Say so instead of
+# ignoring the setting silently.
+file(STRINGS "${CMAKE_CURRENT_BINARY_DIR}/libwebsockets/lws_config.h" lws_defines REGEX "^#define LWS_")
+
+# MACRO is what lws_config.h defines when the feature is built; for an LWS_WITHOUT_*
+# macro it is the other way round.
+function(lws_warn_if_ignored kconfig macro)
+    if("#define ${macro}" IN_LIST lws_defines)
+        set(built TRUE)
+    else()
+        set(built FALSE)
+    endif()
+    if(macro MATCHES "^LWS_WITHOUT_")
+        if(built)
+            set(built FALSE)
+        else()
+            set(built TRUE)
+        endif()
+    endif()
+    if((CONFIG_${kconfig} AND NOT built) OR (NOT CONFIG_${kconfig} AND built))
+        message(WARNING "libwebsockets: CONFIG_${kconfig} was not applied: lws overrules it "
+                        "on this target or because of another option.")
+    endif()
+endfunction()
+
+lws_warn_if_ignored(LWS_WITH_CLIENT         LWS_WITH_CLIENT)
+lws_warn_if_ignored(LWS_WITH_SERVER         LWS_WITH_SERVER)
+lws_warn_if_ignored(LWS_WITH_EXTENSIONS     LWS_WITHOUT_EXTENSIONS)
+lws_warn_if_ignored(LWS_WITH_HTTP2          LWS_WITH_HTTP2)
+lws_warn_if_ignored(LWS_ROLE_MQTT           LWS_ROLE_MQTT)
+lws_warn_if_ignored(LWS_WITH_HTTP_AUTH      LWS_WITH_HTTP_BASIC_AUTH)
+lws_warn_if_ignored(LWS_WITH_FILE_OPS       LWS_WITH_FILE_OPS)
+lws_warn_if_ignored(LWS_WITH_SECURE_STREAMS LWS_WITH_SECURE_STREAMS)
+lws_warn_if_ignored(LWS_WITH_IMAGE_DECODERS LWS_WITH_UPNG)
+lws_warn_if_ignored(LWS_WITH_SYS_ASYNC_DNS  LWS_WITH_SYS_ASYNC_DNS)
+lws_warn_if_ignored(LWS_WITH_THREADPOOL     LWS_WITH_THREADPOOL)
+lws_warn_if_ignored(LWS_WITH_NO_LOGS        LWS_WITH_NO_LOGS)
 
 # The IDF build compiles everything with a global -Werror.  IDF v6's mbedtls
 # headers emit a harmless MBEDTLS_PSA_BUILTIN_ALG_HMAC redefinition warning
