@@ -45,7 +45,7 @@ typedef enum {
     WEBSOCKET_EVENT_CONNECTED,      /*!< Once the Websocket has been connected to the server, no data exchange has been performed */
     WEBSOCKET_EVENT_DISCONNECTED,   /*!< The connection has been disconnected */
     WEBSOCKET_EVENT_DATA,           /*!< When receiving data from the server, possibly multiple portions of the packet */
-    WEBSOCKET_EVENT_CLOSED,         /*!< The connection has been closed cleanly */
+    WEBSOCKET_EVENT_CLOSED,         /*!< The connection has been closed (cleanly, or with close_status_code 1006 if it failed during the close) */
     WEBSOCKET_EVENT_BEFORE_CONNECT, /*!< The event occurs before connecting */
     WEBSOCKET_EVENT_BEGIN,          /*!< The event occurs once after thread creation, before event loop */
     WEBSOCKET_EVENT_FINISH,         /*!< The event occurs once after event loop, before thread destruction */
@@ -91,7 +91,7 @@ typedef struct {
     int payload_len;                        /*!< Total payload length, payloads exceeding buffer will be posted through multiple events */
     int payload_offset;                     /*!< Actual offset for the data associated with this event */
     esp_websocket_error_codes_t error_handle; /*!< esp-websocket error handle including esp-tls errors as well as internal websocket errors */
-    int close_status_code;                  /*!< RFC 6455 close status code received from the server (0 if none or client-initiated) */
+    int close_status_code;                  /*!< RFC 6455 close status code received from the server (0 if none or client-initiated, 1006 if the connection dropped or was failed during the close) */
 } esp_websocket_event_data_t;
 
 /**
