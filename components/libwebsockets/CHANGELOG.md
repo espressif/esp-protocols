@@ -1,5 +1,23 @@
 # Changelog
 
+## [5.1.0](https://github.com/espressif/esp-protocols/commits/lws-v5.1.0)
+
+### Features
+
+- update submodule to the v5.1.0 release tag ([25bd62e3](https://github.com/espressif/esp-protocols/commit/25bd62e3))
+- build for the IDF linux target ([24ec49b1](https://github.com/espressif/esp-protocols/commit/24ec49b1))
+
+### Bug Fixes
+
+- wait for the whole hexdump line in the client pytest ([89336d2e](https://github.com/espressif/esp-protocols/commit/89336d2e))
+- raise the main task stack in the TLS client configs ([51f41a22](https://github.com/espressif/esp-protocols/commit/51f41a22))
+- stop the linux build when lwip is enabled ([b3b3ca7b](https://github.com/espressif/esp-protocols/commit/b3b3ca7b))
+- find spi_flash_err.h in esp_mspi on IDF v6.2 ([3b2da082](https://github.com/espressif/esp-protocols/commit/3b2da082))
+
+### Updated
+
+- refactor(lws): drop the lwip include filter on the linux target ([386d3f7a](https://github.com/espressif/esp-protocols/commit/386d3f7a))
+
 ## [5.0.0](https://github.com/espressif/esp-protocols/commits/lws-v5.0.0)
 
 ### Features
