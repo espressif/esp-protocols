@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -114,8 +114,9 @@ static esp_err_t join_group(mdns_if_t if_inx, mdns_ip_protocol_t ip_protocol, bo
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!esp_netif_is_netif_up(tcpip_if)) {
-        // Network interface went down before event propagated, skipping IGMP config
+    if (join && !esp_netif_is_netif_up(tcpip_if)) {
+        // Network interface went down before event propagated, skipping IGMP config.
+        // A leave still runs: lwIP keeps the membership while the netif is down.
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -266,10 +267,14 @@ static bool is_any_pcb_in_use(void)
  */
 static void pcb_if_deinit(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 {
-    s_interfaces[tcpip_if].proto &= ~(ip_protocol == MDNS_IP_PROTOCOL_V4 ? PROTO_IPV4 : PROTO_IPV6);
+    int proto = ip_protocol == MDNS_IP_PROTOCOL_V4 ? PROTO_IPV4 : PROTO_IPV6;
+    if (s_interfaces[tcpip_if].proto & proto) {
+        // Leave the group of this protocol only if pcb_if_init() joined it.
+        s_interfaces[tcpip_if].proto &= ~proto;
+        join_group(tcpip_if, ip_protocol, false);
+    }
     if (s_interfaces[tcpip_if].proto == 0) {
         s_interfaces[tcpip_if].ready = false;
-        join_group(tcpip_if, ip_protocol, false);
         if (!is_any_pcb_in_use()) {
             pcb_deinit();
         }
