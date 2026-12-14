@@ -33,7 +33,8 @@ Requires ESP-IDF ≥ 5.4.
 ## Tests
 
 - `test_apps/` — on-target Unity tests: init/shutdown, the version string, and libsrtp's own
-  `srtp_driver -v` and `cipher_driver -v`, built from the submodule. Run with `pytest_libsrtp.py`.
+  `srtp_driver -v` and `cipher_driver -v`, built from the submodule. Run with `pytest_libsrtp.py`. CI runs them on an ESP32 for IDF v5.5 and
+  v6.0.
 - `host_test/` — IDF Linux-target binary that performs an AES-GCM-128
   protect/unprotect roundtrip. Run with `pytest_libsrtp_linux.py`.
 
