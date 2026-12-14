@@ -5,9 +5,8 @@
 set(SRTP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/libsrtp")
 
 # Vendored port-side source — replaces the upstream crypto/kernel/crypto_kernel.c
-# (which we exclude from SRCS below). The only delta vs upstream is opting out
-# of the AES-ICM-192 cipher registration when GCM is enabled, to save binary
-# size — AES-CM-128 + AES-GCM cover all WebRTC SRTP suites in use.
+# (which we exclude from SRCS below): AES-ICM-192 except with mbedTLS 3
+# on an AES peripheral without 192-bit keys (SOC_AES_SUPPORT_AES_192).
 #
 # Bundled into port/ rather than applied as a `git apply` patch at configure
 # time, so the wrapper works cleanly when installed via the IDF Component

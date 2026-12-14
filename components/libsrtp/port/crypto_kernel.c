@@ -46,6 +46,8 @@
 #include <config.h>
 #endif
 
+#include "sdkconfig.h"
+
 #if defined(__has_include) && __has_include("soc/soc_caps.h")
 #include "soc/soc_caps.h"
 #endif
@@ -131,12 +133,11 @@ srtp_err_status_t srtp_crypto_kernel_init(void)
         return status;
     }
 #ifdef GCM
-    /* AES-ICM-192: only the original ESP32 has SoC AES-192 support
-     * (SOC_AES_SUPPORT_AES_192). On every later SoC the mbedtls port returns
-     * MBEDTLS_ERR_PLATFORM_FEATURE_UNSUPPORTED for 192-bit keys (no software
-     * fallback in IDF's mbedtls), so letting libsrtp claim this cipher would
-     * surface as a test failure during the cipher self-tests. */
-#if defined(SOC_AES_SUPPORT_AES_192) && SOC_AES_SUPPORT_AES_192
+    /* AES-ICM-192 except with mbedTLS 3 on an AES peripheral without 192-bit
+     * keys (only the original ESP32 has SOC_AES_SUPPORT_AES_192): there the
+     * key is rejected. mbedTLS 4 runs such keys in software through PSA. */
+#if !CONFIG_MBEDTLS_HARDWARE_AES || CONFIG_MBEDTLS_VER_4_X_SUPPORT || \
+    (defined(SOC_AES_SUPPORT_AES_192) && SOC_AES_SUPPORT_AES_192)
     status = srtp_crypto_kernel_load_cipher_type(&srtp_aes_icm_192,
                                                  SRTP_AES_ICM_192);
     if (status) {
