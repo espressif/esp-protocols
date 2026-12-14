@@ -7,7 +7,8 @@ set(SRTP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/libsrtp")
 # Vendored port-side sources, each replacing its upstream file:
 # - crypto_kernel.c: AES-ICM-192 except with mbedTLS 3 on an AES
 #   peripheral without 192-bit keys (SOC_AES_SUPPORT_AES_192).
-# - aes_icm_mbedtls.c, aes_icm_ext.h: whole AES-CM blocks in one in-place PSA update.
+# - aes_icm_mbedtls.c, aes_icm_ext.h: whole AES-CM blocks in one in-place PSA update; AES-CM
+#   on the peripheral with SRTP2_AES_ICM_ESP_AES.
 # - hmac_mbedtls.c: HMAC pad states hashed once per key
 #   (SRTP2_HMAC_CLONED_STATES).
 # The crypto files keep upstream's formatting (ci/ignore_astyle.txt).

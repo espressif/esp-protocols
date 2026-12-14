@@ -77,10 +77,23 @@ typedef struct {
 #if MBEDTLS_VERSION_MAJOR >= 4
 #include <psa/crypto.h>
 
+/* AES-CTR on the AES peripheral through esp_aes_crypt_ctr() */
+#if defined(ESP_PLATFORM)
+#include "sdkconfig.h"
+#if CONFIG_SRTP2_AES_ICM_ESP_AES
+#include "aes/esp_aes.h"
+#define SRTP_ESP_HW_AES 1
+#endif
+#endif
+
 typedef struct {
     psa_key_id_t key_id;
     psa_cipher_operation_t op;
     size_t block_pos; /* bytes into the current keystream block */
+#ifdef SRTP_ESP_HW_AES
+    esp_aes_context esp; /* used instead of op when esp_ready */
+    int esp_ready;
+#endif
 } psa_aes_icm_ctx_t;
 
 typedef struct {

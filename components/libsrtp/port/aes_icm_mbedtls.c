@@ -65,6 +65,9 @@
 #include "alloc.h"
 #include "cipher_types.h"
 #include "cipher_test_cases.h"
+#ifdef SRTP_ESP_HW_AES
+#include "esp_log.h"
+#endif
 
 #if MBEDTLS_VERSION_MAJOR >= 4
 #define SRTP_AES_ICM_MBEDTLS_BLOCK_LEN 16 /* AES block, bytes */
@@ -234,6 +237,11 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_dealloc(srtp_cipher_t *c)
 #if MBEDTLS_VERSION_MAJOR >= 4
         psa_cipher_abort(&ctx->ctx->op);
         psa_destroy_key(ctx->ctx->key_id);
+#ifdef SRTP_ESP_HW_AES
+        if (ctx->ctx->esp_ready) {
+            esp_aes_free(&ctx->ctx->esp);
+        }
+#endif
 #else
         mbedtls_aes_free(ctx->ctx);
 #endif
@@ -320,6 +328,25 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_context_init(void *cv,
             c->ctx->key_id = PSA_KEY_ID_NULL;
         }
 
+#ifdef SRTP_ESP_HW_AES
+        /* Peripheral first; PSA if it can not take the key */
+        if (c->ctx->esp_ready) {
+            esp_aes_free(&c->ctx->esp);
+            c->ctx->esp_ready = 0;
+        }
+        esp_aes_init(&c->ctx->esp);
+        if (esp_aes_setkey(&c->ctx->esp, key, key_size_in_bits) == 0) {
+            c->ctx->esp_ready = 1;
+            psa_reset_key_attributes(&attr);
+            return srtp_err_status_ok;
+        }
+        esp_aes_free(&c->ctx->esp);
+        ESP_LOGW("srtp",
+                 "AES-CM %u-bit key not usable on the AES peripheral; "
+                 "this context uses PSA",
+                 (unsigned)key_size_in_bits);
+#endif
+
         status =
             psa_import_key(&attr, key, key_size_in_bits / 8, &(c->ctx->key_id));
         /* Done with the attributes on both success and failure paths. */
@@ -363,6 +390,13 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_set_iv(
     debug_print(srtp_mod_aes_icm, "set_counter: %s",
                 v128_hex_string(&c->counter));
 
+#ifdef SRTP_ESP_HW_AES
+    if (c->ctx->esp_ready) {
+        /* esp_aes_crypt_ctr() continues from counter, nc_off, stream_block */
+        v128_set_to_zero(&c->stream_block);
+        return srtp_err_status_ok;
+    }
+#endif
 #if MBEDTLS_VERSION_MAJOR >= 4
     {
         psa_status_t status;
@@ -443,6 +477,15 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_encrypt(void *cv,
 
     debug_print(srtp_mod_aes_icm, "rs0: %s", v128_hex_string(&c->counter));
 
+#ifdef SRTP_ESP_HW_AES
+    if (c->ctx->esp_ready) {
+        if (esp_aes_crypt_ctr(&c->ctx->esp, *enc_len, &c->nc_off, c->counter.v8,
+                              c->stream_block.v8, buf, buf) != 0) {
+            return srtp_err_status_cipher_fail;
+        }
+        return srtp_err_status_ok;
+    }
+#endif
 #if MBEDTLS_VERSION_MAJOR >= 4
     {
         /*
