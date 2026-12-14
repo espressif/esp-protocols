@@ -66,6 +66,10 @@
 #include "cipher_types.h"
 #include "cipher_test_cases.h"
 
+#if MBEDTLS_VERSION_MAJOR >= 4
+#define SRTP_AES_ICM_MBEDTLS_BLOCK_LEN 16 /* AES block, bytes */
+#endif
+
 srtp_debug_module_t srtp_mod_aes_icm = {
     0,                /* debugging is off by default */
     "aes icm mbedtls" /* printable module name       */
@@ -377,6 +381,7 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_set_iv(
         }
 
         status = psa_cipher_set_iv(&c->ctx->op, c->counter.v8, 16);
+        c->ctx->block_pos = 0;
         if (status != PSA_SUCCESS) {
             debug_print(srtp_mod_aes_icm, "psa_cipher_set_iv failed: %d",
                         status);
@@ -388,6 +393,39 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_set_iv(
 
     return srtp_err_status_ok;
 }
+
+#if MBEDTLS_VERSION_MAJOR >= 4
+/* One psa_cipher_update() of len bytes at buf: in place, or through a
+ * one-block stack buffer (len at most one block) */
+static srtp_err_status_t srtp_aes_icm_mbedtls_update(srtp_aes_icm_ctx_t *c,
+                                                     unsigned char *buf,
+                                                     size_t len,
+                                                     int in_place)
+{
+    uint8_t staged[SRTP_AES_ICM_MBEDTLS_BLOCK_LEN];
+    uint8_t *out = in_place ? buf : staged;
+    size_t out_len = 0;
+    psa_status_t status;
+
+    if (len == 0) {
+        return srtp_err_status_ok;
+    }
+    status = psa_cipher_update(&c->ctx->op, buf, len, out,
+                               in_place ? len : sizeof(staged), &out_len);
+    /* CTR never defers output: a short write would desync the keystream */
+    if (status != PSA_SUCCESS || out_len != len) {
+        debug_print(srtp_mod_aes_icm, "psa_cipher_update failed: %d", status);
+        psa_cipher_abort(&c->ctx->op);
+        octet_string_set_to_zero(staged, sizeof(staged));
+        return srtp_err_status_cipher_fail;
+    }
+    if (!in_place) {
+        memcpy(buf, staged, len);
+        octet_string_set_to_zero(staged, sizeof(staged)); /* plaintext */
+    }
+    return srtp_err_status_ok;
+}
+#endif
 
 /*
  * This function encrypts a buffer using AES CTR mode
@@ -407,54 +445,41 @@ static srtp_err_status_t srtp_aes_icm_mbedtls_encrypt(void *cv,
 
 #if MBEDTLS_VERSION_MAJOR >= 4
     {
-        psa_status_t status;
-
         /*
          * libsrtp's AES-ICM interface is incremental: encrypt() may be called
          * multiple times after a single set_iv().  psa_cipher_update is called
          * repeatedly on the same operation handle to match that; the operation
          * is only finished at dealloc/set_iv-reset time via psa_cipher_abort.
          *
-         * SRTP always encrypts in place (input buffer == output buffer). The
-         * PSA spec permits overlapping in/out buffers, but TF-PSA-Crypto (the
-         * crypto backend shipped with ESP-IDF v6 / mbedTLS 4) rejects an
-         * in-place psa_cipher_update for AES-CTR on non-block-aligned lengths
-         * with PSA_ERROR_INVALID_ARGUMENT. Stage through a bounded stack buffer
-         * to keep input and output non-overlapping. AES-CTR is a stream cipher
-         * (out_len == in_len, no deferred bytes), so processing in fixed-size,
-         * block-aligned chunks preserves the keystream position across calls.
+         * SRTP encrypts in place. Some PSA drivers accept an in-place update
+         * only for whole blocks starting on a block boundary, so the whole
+         * blocks go in place and a partial block at either end through a
+         * one-block stack buffer: at most three updates per call.
          */
-        unsigned char scratch[128]; /* block-aligned staging buffer */
-        unsigned int done = 0;
-        while (done < *enc_len) {
-            size_t out_len = 0;
-            size_t chunk = *enc_len - done;
-            if (chunk > sizeof(scratch)) {
-                chunk = sizeof(scratch);
-            }
-            status = psa_cipher_update(&c->ctx->op, buf + done, chunk, scratch,
-                                       sizeof(scratch), &out_len);
-            if (status != PSA_SUCCESS) {
-                debug_print(srtp_mod_aes_icm, "psa_cipher_update failed: %d",
-                            status);
-                psa_cipher_abort(&c->ctx->op);
-                return srtp_err_status_cipher_fail;
-            }
-            /* Stream-cipher invariant: a CTR update never defers bytes. If a
-             * backend ever buffered a partial block, the keystream would
-             * desync across chunks — fail loudly rather than corrupt data. */
-            if (out_len != chunk) {
-                debug_print2(srtp_mod_aes_icm,
-                             "psa_cipher_update short write: %zu of %zu "
-                             "(PSA backend defers stream-cipher output; "
-                             "unsupported in this wrapper)",
-                             out_len, chunk);
-                psa_cipher_abort(&c->ctx->op);
-                return srtp_err_status_cipher_fail;
-            }
-            memcpy(buf + done, scratch, out_len);
-            done += (unsigned int)out_len;
+        size_t len = *enc_len;
+        size_t head = (SRTP_AES_ICM_MBEDTLS_BLOCK_LEN - c->ctx->block_pos) %
+                      SRTP_AES_ICM_MBEDTLS_BLOCK_LEN;
+        size_t whole;
+        srtp_err_status_t err;
+
+        if (head > len) {
+            head = len;
         }
+        whole = (len - head) / SRTP_AES_ICM_MBEDTLS_BLOCK_LEN *
+                SRTP_AES_ICM_MBEDTLS_BLOCK_LEN;
+        err = srtp_aes_icm_mbedtls_update(c, buf, head, 0);
+        if (err == srtp_err_status_ok) {
+            err = srtp_aes_icm_mbedtls_update(c, buf + head, whole, 1);
+        }
+        if (err == srtp_err_status_ok) {
+            err = srtp_aes_icm_mbedtls_update(c, buf + head + whole,
+                                              len - head - whole, 0);
+        }
+        if (err != srtp_err_status_ok) {
+            return err;
+        }
+        c->ctx->block_pos =
+            (c->ctx->block_pos + len) % SRTP_AES_ICM_MBEDTLS_BLOCK_LEN;
     }
 #else
     {

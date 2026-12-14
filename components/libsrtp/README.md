@@ -42,7 +42,8 @@ Requires ESP-IDF ≥ 5.4.
 
 This wrapper bundles [cisco/libsrtp](https://github.com/cisco/libsrtp) as a git submodule pinned at the upstream release tag. Besides the build glue (`CMakeLists.txt`, `port/config.h`), `port/` replaces four upstream files:
 - `port/crypto_kernel.c`: AES-ICM-192 except with mbedTLS 3 on an AES peripheral without 192-bit keys (`SOC_AES_SUPPORT_AES_192`).
-- `port/aes_icm_mbedtls.c`, `port/aes_icm_ext.h`, `port/hmac_mbedtls.c`: upstream's, unchanged so far.
+- `port/aes_icm_mbedtls.c`, `port/aes_icm_ext.h`: whole AES-CM blocks in one in-place PSA update.
+- `port/hmac_mbedtls.c`: upstream's, unchanged so far.
 
 Re-port all four when bumping the submodule. The crypto files keep upstream's formatting, so a diff against upstream shows only the local changes.
 
