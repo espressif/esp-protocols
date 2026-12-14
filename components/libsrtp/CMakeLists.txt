@@ -4,9 +4,11 @@
 
 set(SRTP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/libsrtp")
 
-# Vendored port-side source — replaces the upstream crypto/kernel/crypto_kernel.c
-# (which we exclude from SRCS below): AES-ICM-192 except with mbedTLS 3
-# on an AES peripheral without 192-bit keys (SOC_AES_SUPPORT_AES_192).
+# Vendored port-side sources, each replacing its upstream file:
+# - crypto_kernel.c: AES-ICM-192 except with mbedTLS 3 on an AES
+#   peripheral without 192-bit keys (SOC_AES_SUPPORT_AES_192).
+# - aes_icm_mbedtls.c, aes_icm_ext.h, hmac_mbedtls.c: upstream's, unchanged so far.
+# The crypto files keep upstream's formatting (ci/ignore_astyle.txt).
 #
 # Bundled into port/ rather than applied as a `git apply` patch at configure
 # time, so the wrapper works cleanly when installed via the IDF Component
@@ -19,7 +21,7 @@ set(SRTP_PORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/port")
 # pair is built. HMAC-SHA1 uses the built-in hmac.c and sha1.c when
 # SRTP2_HMAC_MBEDTLS is off.
 if(CONFIG_SRTP2_HMAC_MBEDTLS)
-    set(SRTP_HMAC_SRCS "${SRTP_ROOT}/crypto/hash/hmac_mbedtls.c")
+    set(SRTP_HMAC_SRCS "${SRTP_PORT_DIR}/hmac_mbedtls.c")      # replaces ${SRTP_ROOT}/crypto/hash/hmac_mbedtls.c
 else()
     set(SRTP_HMAC_SRCS "${SRTP_ROOT}/crypto/hash/hmac.c" "${SRTP_ROOT}/crypto/hash/sha1.c")
 endif()
@@ -27,7 +29,7 @@ endif()
 idf_component_register(
     SRCS "${SRTP_ROOT}/srtp/srtp.c"
         "${SRTP_ROOT}/crypto/cipher/aes_gcm_mbedtls.c"
-        "${SRTP_ROOT}/crypto/cipher/aes_icm_mbedtls.c"
+        "${SRTP_PORT_DIR}/aes_icm_mbedtls.c"   # replaces ${SRTP_ROOT}/crypto/cipher/aes_icm_mbedtls.c
         "${SRTP_ROOT}/crypto/cipher/cipher.c"
         "${SRTP_ROOT}/crypto/cipher/cipher_test_cases.c"
         "${SRTP_ROOT}/crypto/cipher/null_cipher.c"
@@ -44,8 +46,10 @@ idf_component_register(
         "${SRTP_ROOT}/crypto/replay/rdbx.c"
 
     PRIV_INCLUDE_DIRS
+        "${CMAKE_CURRENT_SOURCE_DIR}/port"     # first: port/aes_icm_ext.h replaces the upstream header
         "${SRTP_ROOT}/crypto/include"
-        "${CMAKE_CURRENT_SOURCE_DIR}/port"
+        "${SRTP_ROOT}/crypto/cipher"           # cipher_test_cases.h, for port/aes_icm_mbedtls.c
+        "${SRTP_ROOT}/crypto/hash"             # auth_test_cases.h, for port/hmac_mbedtls.c
     INCLUDE_DIRS
         "${SRTP_ROOT}/include"                  # upstream API headers (srtp.h, ekt.h, ...)
         "${CMAKE_CURRENT_SOURCE_DIR}/include"   # srtp2/ namespace shim so consumers can still <srtp2/srtp.h>

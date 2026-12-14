@@ -1,0 +1,3 @@
+components/libsrtp/port/aes_icm_mbedtls.c
+components/libsrtp/port/aes_icm_ext.h
+components/libsrtp/port/hmac_mbedtls.c

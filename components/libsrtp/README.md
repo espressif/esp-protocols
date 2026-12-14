@@ -40,7 +40,11 @@ Requires ESP-IDF ≥ 5.4.
 
 ## Source
 
-This wrapper bundles [cisco/libsrtp](https://github.com/cisco/libsrtp) as a git submodule pinned at the upstream release tag. All SRTP cryptographic implementation is upstream; this repo adds only the ESP-IDF build glue (`CMakeLists.txt`, `port/config.h`) plus one small port-side delta in `port/crypto_kernel.c` (replaces the upstream `crypto/kernel/crypto_kernel.c`): AES-ICM-192 except with mbedTLS 3 on an AES peripheral without 192-bit keys (`SOC_AES_SUPPORT_AES_192`). Re-port from upstream when bumping the libsrtp submodule.
+This wrapper bundles [cisco/libsrtp](https://github.com/cisco/libsrtp) as a git submodule pinned at the upstream release tag. Besides the build glue (`CMakeLists.txt`, `port/config.h`), `port/` replaces four upstream files:
+- `port/crypto_kernel.c`: AES-ICM-192 except with mbedTLS 3 on an AES peripheral without 192-bit keys (`SOC_AES_SUPPORT_AES_192`).
+- `port/aes_icm_mbedtls.c`, `port/aes_icm_ext.h`, `port/hmac_mbedtls.c`: upstream's, unchanged so far.
+
+Re-port all four when bumping the submodule. The crypto files keep upstream's formatting, so a diff against upstream shows only the local changes.
 
 ## License
 

@@ -2,7 +2,7 @@ name: libsrtp
 version: 2.8.0
 cpe: cpe:2.3:a:cisco:libsrtp:{}:*:*:*:*:*:*:*
 supplier: 'Organization: Cisco Systems, Inc. <https://github.com/cisco/libsrtp>'
-description: Library for the Secure Real-time Transport Protocol (SRTP, RFC 3711) and Secure RTCP (SRTCP). Submodule pinned at upstream 2_x_dev commit d33b8ff (post-v2.8.0; adds mbedTLS 4 / PSA Crypto support, cisco/libsrtp#813). One small ESP-IDF specific delta lives in port/crypto_kernel.c — AES-ICM-192 except with mbedTLS 3 on an AES peripheral without 192-bit keys.
+description: Library for the Secure Real-time Transport Protocol (SRTP, RFC 3711) and Secure RTCP (SRTCP). Submodule pinned at upstream 2_x_dev commit d33b8ff (post-v2.8.0; adds mbedTLS 4 / PSA Crypto support, cisco/libsrtp#813). ESP-IDF specific copies of four upstream files live in port/ — crypto_kernel.c (AES-ICM-192 except with mbedTLS 3 on an AES peripheral without 192-bit keys); aes_icm_mbedtls.c, aes_icm_ext.h and hmac_mbedtls.c, unchanged so far.
 url: https://github.com/cisco/libsrtp
 hash: d33b8ffb1491a0b4b58a206889f09800cf7310ab
 cve-exclude-list:
