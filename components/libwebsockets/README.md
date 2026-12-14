@@ -23,6 +23,19 @@ The values bellow were extracted from the client example (./examples/client/main
 #### When configuring a WebSocket client, ensure that you have enough heap space to handle the desired number of concurrent client connections.
 #### SSL/TLS configurations may require additional memory overhead, depending on the certificate size and cryptographic settings.
 
+## Build Options
+
+`menuconfig` → *Component config* → *libwebsockets* selects which parts of libwebsockets
+are built. The defaults reproduce this component's previous build, so an application
+that sets nothing gets the same library as before. An application that only makes
+outgoing connections can turn off the server role, HTTP/2 and Secure Streams to save
+flash; see `examples/client/sdkconfig.ci.client_only`.
+
+Other libwebsockets options keep their defaults; set one as a CMake cache variable, for
+example `idf.py -DLWS_WITH_CBOR=ON build`. If libwebsockets overrides one of the options
+above, because the platform or another option requires it, the configure step prints a
+warning naming it.
+
 ## Linux Target
 
 The component also builds for the ESP-IDF `linux` target (the host). There, lws uses

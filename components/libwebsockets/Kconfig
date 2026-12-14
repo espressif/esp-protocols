@@ -14,6 +14,8 @@ menu "libwebsockets"
             over the WebSocket handshake. Requires LWS_WITH_ZLIB at link
             time, which the ESP-IDF mbedTLS build does not pull in by
             default — you'll need to add zlib as a dependency.
+            libwebsockets always builds without extensions on chip
+            targets, so this option has no effect there.
 
     config LWS_WITH_FILE_OPS
         bool "Build libwebsockets with the file-operations VFS"
@@ -41,5 +43,75 @@ menu "libwebsockets"
             LWS_WITH_CUSTOM_HTTP_HEADERS). Required by clients that must
             read service-specific response headers — e.g. AWS KVS WebRTC
             signaling reads the x-amzn-RequestId header over HTTP/1.1.
+
+    config LWS_WITH_CLIENT
+        bool "Client role"
+        default y
+        help
+            Outgoing connections: the HTTP, WebSocket and raw clients.
+            Turn off in an application that only serves connections.
+
+    config LWS_WITH_SERVER
+        bool "Server role"
+        default y
+        help
+            Listening vhosts and server-side HTTP, WebSocket and TLS
+            handling. Turn off in an application that only makes outgoing
+            connections (context port CONTEXT_PORT_NO_LISTEN).
+
+    config LWS_WITH_HTTP2
+        bool "HTTP/2"
+        default y
+        help
+            The HTTP/2 role and its HPACK header compression. With it, a TLS
+            client offers "h2,http/1.1" in ALPN. Turn off when every peer
+            is reached over HTTP/1.1 or WebSocket.
+
+    config LWS_ROLE_MQTT
+        bool "MQTT client role"
+        default n
+        depends on LWS_WITH_CLIENT
+        help
+            The lws MQTT client.
+
+    config LWS_WITH_HTTP_AUTH
+        bool "HTTP basic and digest authentication"
+        default y
+        help
+            HTTP basic and digest authentication. Turn off when the
+            application neither sends nor checks HTTP credentials.
+
+    config LWS_WITH_SECURE_STREAMS
+        bool "Secure Streams"
+        default y
+        depends on LWS_WITH_CLIENT
+        help
+            The Secure Streams API with its JSON policy parser, and the
+            HTML parser (LHP) and display-list objects (DLO) built on it.
+            Applications using the plain lws client or server APIs do not
+            need it.
+
+    config LWS_WITH_IMAGE_DECODERS
+        bool "PNG decoder and gzip inflator"
+        default y
+        help
+            The stateful PNG decoder (UPNG) and the gzip inflator it uses.
+            The JPEG decoder stays off unless the LWS_WITH_JPEG CMake cache
+            variable is set (idf.py -DLWS_WITH_JPEG=ON).
+
+    config LWS_WITH_SYS_ASYNC_DNS
+        bool "Asynchronous DNS resolver"
+        default y
+        help
+            lws's own non-blocking DNS resolver. Without it lws resolves
+            names with the platform's getaddrinfo(), which blocks the
+            service thread while it runs.
+
+    config LWS_WITH_NO_LOGS
+        bool "Leave out all logging except errors and user logs"
+        default n
+        help
+            Removes lws's notice, info and debug log calls and their
+            strings from the build.
 
 endmenu
