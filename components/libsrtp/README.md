@@ -32,8 +32,8 @@ Requires ESP-IDF ≥ 5.4.
 
 ## Tests
 
-- `test_apps/` — embedded Unity smoke test (init/shutdown + version). Run with
-  `pytest_libsrtp.py` against `esp32` / `esp32c3`.
+- `test_apps/` — on-target Unity tests: init/shutdown, the version string, and libsrtp's own
+  `srtp_driver -v` and `cipher_driver -v`, built from the submodule. Run with `pytest_libsrtp.py`.
 - `host_test/` — IDF Linux-target binary that performs an AES-GCM-128
   protect/unprotect roundtrip. Run with `pytest_libsrtp_linux.py`.
 
