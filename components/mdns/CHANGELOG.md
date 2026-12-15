@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.16.0](https://github.com/espressif/esp-protocols/commits/mdns-v1.16.0)
+
+### Features
+
+- resend queries for cache about to expire ([f96f7a6b](https://github.com/espressif/esp-protocols/commit/f96f7a6b))
+- append known-answers for browse queries ([12d2aa19](https://github.com/espressif/esp-protocols/commit/12d2aa19))
+- schedule query resend for browses ([55230e7f](https://github.com/espressif/esp-protocols/commit/55230e7f))
+- implement A/AAAA record browse feature ([4725d8a7](https://github.com/espressif/esp-protocols/commit/4725d8a7))
+- implement TXT record browse feature ([19ef8598](https://github.com/espressif/esp-protocols/commit/19ef8598))
+- implement SRV record browse feature ([825702b8](https://github.com/espressif/esp-protocols/commit/825702b8))
+- support multiple notifiers per browse ([3581d41b](https://github.com/espressif/esp-protocols/commit/3581d41b))
+- implement PTR record browse feature ([bef2353f](https://github.com/espressif/esp-protocols/commit/bef2353f))
+- Implement effective fuzzing guidelines ([34ef7214](https://github.com/espressif/esp-protocols/commit/34ef7214))
+- Add Tx queue limit for shared replies ([00caadf8](https://github.com/espressif/esp-protocols/commit/00caadf8), [#1141](https://github.com/espressif/esp-protocols/issues/1141))
+
+### Bug Fixes
+
+- Ignore known answers in queries when updating the browse cache ([3bc22f03](https://github.com/espressif/esp-protocols/commit/3bc22f03), [#1214](https://github.com/espressif/esp-protocols/issues/1214))
+- Skip the duplicate interface check with one interface ([cb3cf1cf](https://github.com/espressif/esp-protocols/commit/cb3cf1cf))
+- Resolve instance name when sending subtype goodbye ([db1f2900](https://github.com/espressif/esp-protocols/commit/db1f2900), [#1205](https://github.com/espressif/esp-protocols/issues/1205))
+- Reactivate searches on each input ([81328c64](https://github.com/espressif/esp-protocols/commit/81328c64))
+
+### Updated
+
+- docs(mdns): Re-introduce browse APIs in documentation after browse config implementation ([0f64fcd2](https://github.com/espressif/esp-protocols/commit/0f64fcd2))
+- test(mdns): Cover subtype goodbye with NULL instance name ([c27ef3fd](https://github.com/espressif/esp-protocols/commit/c27ef3fd))
+
 ## [1.15.1](https://github.com/espressif/esp-protocols/commits/mdns-v1.15.1)
 
 ### Bug Fixes
