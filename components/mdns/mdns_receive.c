@@ -1139,8 +1139,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                                 if (!mdns_utils_str_null_or_empty(service->service->instance)) {
                                     char *new_instance = mangle_name((char *) service->service->instance);
                                     if (new_instance) {
-                                        mdns_mem_free((char *)service->service->instance);
-                                        service->service->instance = new_instance;
+                                        mdns_priv_rename_service_instance(service->service, new_instance);
                                     }
                                     mdns_priv_probe_all_pcbs(&service, 1, false, false);
                                 } else if (!mdns_utils_str_null_or_empty(mdns_priv_get_instance())) {

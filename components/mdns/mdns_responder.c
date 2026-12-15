@@ -5,6 +5,7 @@
  */
 
 #include <string.h>
+#include <strings.h>
 #include "esp_log.h"
 #include "esp_check.h"
 #include "mdns.h"
@@ -22,9 +23,16 @@ typedef struct mdns_hostname_changed_callback_s {
     struct mdns_hostname_changed_callback_s *next;
 } mdns_hostname_changed_callback_t;
 
+typedef struct mdns_instance_renamed_callback_s {
+    mdns_instance_renamed_cb_t cb;
+    void *arg;
+    struct mdns_instance_renamed_callback_s *next;
+} mdns_instance_renamed_callback_t;
+
 typedef struct mdns_server_s {
     const char *hostname;
     mdns_hostname_changed_callback_t *hostname_changed_cbs;
+    mdns_instance_renamed_callback_t *instance_renamed_cbs;
     const char *instance;
     mdns_srv_item_t *services;
     mdns_host_item_t *host_list;
@@ -77,6 +85,17 @@ static void free_hostname_changed_callbacks(void)
     s_server->hostname_changed_cbs = NULL;
 }
 
+static void free_instance_renamed_callbacks(void)
+{
+    mdns_instance_renamed_callback_t *callback = s_server->instance_renamed_cbs;
+    while (callback != NULL) {
+        mdns_instance_renamed_callback_t *next = callback->next;
+        mdns_mem_free(callback);
+        callback = next;
+    }
+    s_server->instance_renamed_cbs = NULL;
+}
+
 void mdns_priv_responder_free(void)
 {
     if (s_server->action_sema != NULL) {
@@ -90,6 +109,7 @@ void mdns_priv_responder_free(void)
     mdns_mem_free((char *)s_server->instance);
     free_delegated_hostnames();
     free_hostname_changed_callbacks();
+    free_instance_renamed_callbacks();
     mdns_mem_free(s_server);
     s_server = NULL;
 }
@@ -146,6 +166,23 @@ void mdns_priv_set_instance(const char *instance)
         }
         s_server->instance = instance;
     }
+}
+
+void mdns_priv_rename_service_instance(mdns_service_t *service, const char *instance)
+{
+    const char *old_instance = service->instance;
+    service->instance = instance;
+    if (s_server) {
+        const char *hostname = service->hostname;
+        if (s_server->hostname && hostname && strcasecmp(s_server->hostname, hostname) == 0) {
+            hostname = NULL;
+        }
+        for (mdns_instance_renamed_callback_t *callback = s_server->instance_renamed_cbs;
+                callback != NULL; callback = callback->next) {
+            callback->cb(service->service, service->proto, hostname, old_instance, instance, callback->arg);
+        }
+    }
+    mdns_mem_free((char *)old_instance);
 }
 
 bool mdns_priv_is_server_init(void)
@@ -696,6 +733,38 @@ esp_err_t mdns_register_hostname_changed_callback(mdns_hostname_changed_cb_t cb,
     callback->arg = arg;
     callback->next = s_server->hostname_changed_cbs;
     s_server->hostname_changed_cbs = callback;
+    mdns_priv_service_unlock();
+    return ESP_OK;
+}
+
+esp_err_t mdns_register_instance_renamed_callback(mdns_instance_renamed_cb_t cb, void *arg)
+{
+    if (!s_server) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!cb) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    mdns_priv_service_lock();
+    for (mdns_instance_renamed_callback_t *callback = s_server->instance_renamed_cbs;
+            callback != NULL; callback = callback->next) {
+        if (callback->cb == cb && callback->arg == arg) {
+            mdns_priv_service_unlock();
+            return ESP_OK;
+        }
+    }
+
+    mdns_instance_renamed_callback_t *callback = mdns_mem_malloc(sizeof(*callback));
+    if (!callback) {
+        HOOK_MALLOC_FAILED;
+        mdns_priv_service_unlock();
+        return ESP_ERR_NO_MEM;
+    }
+    callback->cb = cb;
+    callback->arg = arg;
+    callback->next = s_server->instance_renamed_cbs;
+    s_server->instance_renamed_cbs = callback;
     mdns_priv_service_unlock();
     return ESP_OK;
 }

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -63,6 +63,14 @@ const char *mdns_priv_get_instance(void);
  * @brief  set mdns_server->instance
  */
 void mdns_priv_set_instance(const char *instance);
+
+/**
+ * @brief  Replace the instance of a service after conflict resolution
+ *
+ * Takes ownership of @p instance, notifies the instance renamed callbacks
+ * and then frees the old instance.
+ */
+void mdns_priv_rename_service_instance(mdns_service_t *service, const char *instance);
 
 /**
  * @brief  Returns true if the mdns server is initialized
