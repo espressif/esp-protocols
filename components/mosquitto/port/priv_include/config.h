@@ -24,4 +24,4 @@
 #include "net/if.h"
 #include "esp_idf_version.h"
 
-#define VERSION "v2.0.20~9"
+#define VERSION "v2.0.20~10"
