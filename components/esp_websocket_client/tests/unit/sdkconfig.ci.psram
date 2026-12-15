@@ -1,0 +1,6 @@
+CONFIG_IDF_TARGET="esp32"
+CONFIG_SPIRAM=y
+# Caps allocation only: a plain malloc() never lands in PSRAM, so the test
+# shows that the buffers got there through the websocket option.
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+CONFIG_ESP_WS_CLIENT_BUFFERS_IN_EXT_RAM=y
