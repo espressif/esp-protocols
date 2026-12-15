@@ -40,9 +40,16 @@ size_t mdns_test_tx_capture_count(void)
     return s_tx_capture_count;
 }
 
+static bool s_if_ready[MDNS_IP_PROTOCOL_MAX] = { true, true }; // Default to ready for testing
+
+void mdns_test_set_if_ready(mdns_ip_protocol_t ip_protocol, bool ready)
+{
+    s_if_ready[ip_protocol] = ready;
+}
+
 bool mdns_priv_if_ready(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 {
-    return true; // Default to ready for testing
+    return s_if_ready[ip_protocol];
 }
 
 esp_err_t mdns_priv_if_init(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
