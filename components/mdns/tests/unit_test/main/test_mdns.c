@@ -57,6 +57,14 @@ static void hostname_changed_callback(const char *hostname, void *arg)
     context->hostname[sizeof(context->hostname) - 1] = '\0';
 }
 
+static void instance_renamed_callback(const char *service_type, const char *proto, const char *hostname,
+                                      const char *old_instance, const char *new_instance, void *arg)
+{
+    size_t *count = arg;
+
+    ++*count;
+}
+
 TEST(mdns, api_fails_with_invalid_state)
 {
     TEST_ASSERT_NOT_EQUAL(ESP_OK, mdns_init());
@@ -64,6 +72,7 @@ TEST(mdns, api_fails_with_invalid_state)
     TEST_ASSERT_NOT_EQUAL(ESP_OK, mdns_instance_name_set(MDNS_INSTANCE));
     TEST_ASSERT_NOT_EQUAL(ESP_OK, mdns_service_add(MDNS_INSTANCE, MDNS_SERVICE_NAME, MDNS_SERVICE_PROTO, MDNS_SERVICE_PORT, NULL, 0));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, mdns_register_hostname_changed_callback(hostname_changed_callback, NULL));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, mdns_register_instance_renamed_callback(instance_renamed_callback, NULL));
 }
 
 TEST(mdns, init_deinit)
@@ -99,6 +108,27 @@ TEST(mdns, hostname_changed_callback)
     yield_to_all_priorities();
     TEST_ASSERT_EQUAL_UINT(2, context.count);
     TEST_ASSERT_EQUAL_STRING("renamed-hostname", context.hostname);
+
+    mdns_free();
+    esp_event_loop_delete_default();
+}
+
+TEST(mdns, instance_renamed_callback)
+{
+    size_t count = 0;
+
+    test_case_uses_tcpip();
+    TEST_ASSERT_EQUAL(ESP_OK, esp_event_loop_create_default());
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_init());
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, mdns_register_instance_renamed_callback(NULL, NULL));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_instance_renamed_callback(instance_renamed_callback, &count));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_instance_renamed_callback(instance_renamed_callback, &count));
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_hostname_set(MDNS_HOSTNAME));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add(MDNS_INSTANCE, MDNS_SERVICE_NAME, MDNS_SERVICE_PROTO, MDNS_SERVICE_PORT, NULL, 0));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_instance_name_set(MDNS_SERVICE_NAME, MDNS_SERVICE_PROTO, "renamed-instance"));
+    yield_to_all_priorities();
+    TEST_ASSERT_EQUAL_UINT(0, count);
 
     mdns_free();
     esp_event_loop_delete_default();
@@ -392,6 +422,7 @@ TEST_GROUP_RUNNER(mdns)
     RUN_TEST_CASE(mdns, api_fails_with_expected_err)
     RUN_TEST_CASE(mdns, query_api_fails_with_expected_err)
     RUN_TEST_CASE(mdns, init_deinit)
+    RUN_TEST_CASE(mdns, instance_renamed_callback)
     RUN_TEST_CASE(mdns, add_remove_service)
     RUN_TEST_CASE(mdns, add_remove_deleg_service)
     RUN_TEST_CASE(mdns, boolean_txt_null_value)
