@@ -57,6 +57,14 @@ void mdns_test_networking_fail_init(bool fail);
  */
 esp_netif_t *mdns_test_networking_deinit_netif(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol);
 
+/**
+ * @brief  Readiness of a protocol on every interface while tracking is off (default: ready)
+ */
+void mdns_test_set_if_ready(mdns_ip_protocol_t ip_protocol, bool ready);
+void mdns_test_set_ip4_addr(uint32_t addr);
+void mdns_test_set_ip6_count(int count);
+void mdns_test_set_ip6_linklocal(bool has_linklocal);
+
 #ifdef __cplusplus
 }
 #endif
