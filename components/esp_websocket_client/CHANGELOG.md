@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.9.0](https://github.com/espressif/esp-protocols/commits/websocket-v1.9.0)
+
+### Major changes
+
+- a connection that fails during the closing handshake (after close(), or while receiving a server CLOSE) now reports WEBSOCKET_EVENT_CLOSED (1006) instead of WEBSOCKET_EVENT_DISCONNECTED ([finish failed close as CLOSED instead of reconnecting](https://github.com/espressif/esp-protocols/commit/fbfb7382))
+
+### Features
+
+- add option to allocate RX/TX buffers in PSRAM ([7259fd51](https://github.com/espressif/esp-protocols/commit/7259fd51))
+- add PSRAM allocation options ([25129502](https://github.com/espressif/esp-protocols/commit/25129502))
+
+### Bug Fixes
+
+- finish failed close as CLOSED instead of reconnecting ([fbfb7382](https://github.com/espressif/esp-protocols/commit/fbfb7382))
+- use TickType_t for the task lock timeout ([a9a256d4](https://github.com/espressif/esp-protocols/commit/a9a256d4))
+- wait for the whole hexdump line in the target pytest ([77cbeca2](https://github.com/espressif/esp-protocols/commit/77cbeca2))
+- convert the TX lock timeout from ms to ticks ([bbd75359](https://github.com/espressif/esp-protocols/commit/bbd75359))
+- stop reading frame after abort from DATA handler ([1f9249ed](https://github.com/espressif/esp-protocols/commit/1f9249ed))
+- free cfg->host before reassignment to prevent memory leak ([d3c20d39](https://github.com/espressif/esp-protocols/commit/d3c20d39))
+
 ## [1.8.0](https://github.com/espressif/esp-protocols/commits/websocket-v1.8.0)
 
 ### Features
