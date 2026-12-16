@@ -7,6 +7,10 @@
 #include <string.h>
 #include "mdns.h"
 #include "esp_event.h"
+#include "esp_netif.h"
+#include "esp_netif_net_stack.h"
+#include "lwip/igmp.h"
+#include "lwip/mld6.h"
 #include "unity.h"
 #include "test_utils.h"
 
@@ -386,6 +390,160 @@ TEST(mdns, add_remove_deleg_service)
     mdns_free();
     esp_event_loop_delete_default();
 }
+#if CONFIG_MDNS_PREDEF_NETIF_ETH
+typedef struct {
+    esp_netif_driver_base_t base;
+} test_netif_driver_t;
+
+static esp_err_t test_netif_transmit(void *handle, void *buffer, size_t len)
+{
+    return ESP_OK;
+}
+
+static void test_netif_free_rx_buffer(void *handle, void *buffer)
+{
+}
+
+static esp_err_t test_netif_post_attach(esp_netif_t *esp_netif, void *args)
+{
+    test_netif_driver_t *driver = args;
+    driver->base.netif = esp_netif;
+    const esp_netif_driver_ifconfig_t ifconfig = {
+        .handle = driver,
+        .transmit = test_netif_transmit,
+        .driver_free_rx_buffer = test_netif_free_rx_buffer,
+    };
+    return esp_netif_set_driver_config(esp_netif, &ifconfig);
+}
+
+/**
+ * Creates an Ethernet netif that discards all output, and sets it up.
+ * The netif has the key of the predefined Ethernet interface, so that mDNS serves it without
+ * mdns_register_netif().
+ */
+static esp_netif_t *test_netif_create(test_netif_driver_t *driver)
+{
+    esp_netif_inherent_config_t base_cfg = ESP_NETIF_INHERENT_DEFAULT_ETH();
+    base_cfg.flags = 0;
+    base_cfg.if_key = "ETH_DEF";
+    const esp_netif_config_t cfg = {
+        .base = &base_cfg,
+        .stack = ESP_NETIF_NETSTACK_DEFAULT_ETH,
+    };
+    esp_netif_t *esp_netif = esp_netif_new(&cfg);
+    TEST_ASSERT_NOT_NULL(esp_netif);
+    driver->base.post_attach = test_netif_post_attach;
+    TEST_ASSERT_EQUAL(ESP_OK, esp_netif_attach(esp_netif, driver));
+    esp_netif_action_start(esp_netif, NULL, 0, NULL);
+    esp_netif_action_connected(esp_netif, NULL, 0, NULL);
+    TEST_ASSERT_TRUE(esp_netif_is_netif_up(esp_netif));
+    return esp_netif;
+}
+
+static void test_netif_destroy(esp_netif_t *esp_netif)
+{
+    esp_netif_action_stop(esp_netif, NULL, 0, NULL);
+    esp_netif_destroy(esp_netif);
+}
+
+typedef struct {
+    esp_netif_t *esp_netif;
+    bool ip4_member;
+    bool ip6_member;
+} mdns_group_state_t;
+
+static esp_err_t read_mdns_group_state(void *ctx)
+{
+    mdns_group_state_t *state = ctx;
+    struct netif *netif = esp_netif_get_netif_impl(state->esp_netif);
+    state->ip4_member = false;
+    state->ip6_member = false;
+#ifdef CONFIG_LWIP_IPV4
+    ip4_addr_t ip4_group;
+    IP4_ADDR(&ip4_group, 224, 0, 0, 251);
+    state->ip4_member = igmp_lookfor_group(netif, &ip4_group) != NULL;
+#endif
+#ifdef CONFIG_LWIP_IPV6
+    ip6_addr_t ip6_group;
+    IP6_ADDR(&ip6_group, PP_HTONL(0xff020000), 0, 0, PP_HTONL(0x000000fb));
+    ip6_addr_assign_zone(&ip6_group, IP6_MULTICAST, netif);
+    state->ip6_member = mld6_lookfor_group(netif, &ip6_group) != NULL;
+#endif
+    return ESP_OK;
+}
+
+/**
+ * Asserts whether the netif is a member of the mDNS group of each IP version
+ */
+static void assert_mdns_groups(esp_netif_t *esp_netif, bool ip4_member, bool ip6_member)
+{
+    mdns_group_state_t state = { .esp_netif = esp_netif };
+    TEST_ASSERT_EQUAL(ESP_OK, esp_netif_tcpip_exec(read_mdns_group_state, &state));
+#ifdef CONFIG_LWIP_IPV4
+    TEST_ASSERT_EQUAL(ip4_member, state.ip4_member);
+#endif
+#ifdef CONFIG_LWIP_IPV6
+    TEST_ASSERT_EQUAL(ip6_member, state.ip6_member);
+#endif
+}
+
+/**
+ * Posts the action to the mDNS task and waits for the task to perform it
+ */
+static void test_netif_action(esp_netif_t *esp_netif, mdns_event_actions_t action)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_netif_action(esp_netif, action));
+    vTaskDelay(pdMS_TO_TICKS(100));
+}
+
+TEST(mdns, leave_group_of_each_disabled_protocol)
+{
+    test_netif_driver_t driver = {};
+    test_case_uses_tcpip();
+    TEST_ASSERT_EQUAL(ESP_OK, esp_event_loop_create_default());
+    esp_netif_t *esp_netif = test_netif_create(&driver);
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_init());
+
+    test_netif_action(esp_netif, MDNS_EVENT_ENABLE_IP4 | MDNS_EVENT_ENABLE_IP6);
+    assert_mdns_groups(esp_netif, true, true);
+    test_netif_action(esp_netif, MDNS_EVENT_DISABLE_IP4);
+    assert_mdns_groups(esp_netif, false, true);
+    test_netif_action(esp_netif, MDNS_EVENT_DISABLE_IP6);
+    assert_mdns_groups(esp_netif, false, false);
+
+    test_netif_action(esp_netif, MDNS_EVENT_ENABLE_IP4 | MDNS_EVENT_ENABLE_IP6);
+    assert_mdns_groups(esp_netif, true, true);
+    test_netif_action(esp_netif, MDNS_EVENT_DISABLE_IP6);
+    assert_mdns_groups(esp_netif, true, false);
+    test_netif_action(esp_netif, MDNS_EVENT_DISABLE_IP4);
+    assert_mdns_groups(esp_netif, false, false);
+
+    mdns_free();
+    test_netif_destroy(esp_netif);
+    esp_event_loop_delete_default();
+}
+
+TEST(mdns, leave_groups_of_netif_that_is_down)
+{
+    test_netif_driver_t driver = {};
+    test_case_uses_tcpip();
+    TEST_ASSERT_EQUAL(ESP_OK, esp_event_loop_create_default());
+    esp_netif_t *esp_netif = test_netif_create(&driver);
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_init());
+
+    test_netif_action(esp_netif, MDNS_EVENT_ENABLE_IP4 | MDNS_EVENT_ENABLE_IP6);
+    assert_mdns_groups(esp_netif, true, true);
+    esp_netif_action_disconnected(esp_netif, NULL, 0, NULL);
+    TEST_ASSERT_FALSE(esp_netif_is_netif_up(esp_netif));
+    test_netif_action(esp_netif, MDNS_EVENT_DISABLE_IP4 | MDNS_EVENT_DISABLE_IP6);
+    assert_mdns_groups(esp_netif, false, false);
+
+    mdns_free();
+    test_netif_destroy(esp_netif);
+    esp_event_loop_delete_default();
+}
+#endif // CONFIG_MDNS_PREDEF_NETIF_ETH
+
 TEST_GROUP_RUNNER(mdns)
 {
     RUN_TEST_CASE(mdns, api_fails_with_invalid_state)
@@ -395,6 +553,10 @@ TEST_GROUP_RUNNER(mdns)
     RUN_TEST_CASE(mdns, add_remove_service)
     RUN_TEST_CASE(mdns, add_remove_deleg_service)
     RUN_TEST_CASE(mdns, boolean_txt_null_value)
+#if CONFIG_MDNS_PREDEF_NETIF_ETH
+    RUN_TEST_CASE(mdns, leave_group_of_each_disabled_protocol)
+    RUN_TEST_CASE(mdns, leave_groups_of_netif_that_is_down)
+#endif
 
 }
 
