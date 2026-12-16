@@ -43,9 +43,28 @@ esp_netif_t *esp_netif_get_handle_from_ifkey(const char *if_key)
     return (esp_netif_t*)1;
 }
 
+static uint32_t s_ip4_addr = 0xC0A80164;   // 192.168.1.100
+static int s_ip6_count = 1;
+static bool s_ip6_linklocal = true;
+
+void mdns_test_set_ip4_addr(uint32_t addr)
+{
+    s_ip4_addr = addr;
+}
+
+void mdns_test_set_ip6_count(int count)
+{
+    s_ip6_count = count;
+}
+
+void mdns_test_set_ip6_linklocal(bool has_linklocal)
+{
+    s_ip6_linklocal = has_linklocal;
+}
+
 esp_err_t esp_netif_get_ip_info(esp_netif_t *esp_netif, esp_netif_ip_info_t *ip_info)
 {
-    ip_info->ip.addr = 0xC0A80164;      // 192.168.1.100
+    ip_info->ip.addr = s_ip4_addr;
     ip_info->netmask.addr = 0xFFFFFF00; // 255.255.255.0
     ip_info->gw.addr = 0xC0A80101;      // 192.168.1.1
     return ESP_OK;
@@ -53,6 +72,9 @@ esp_err_t esp_netif_get_ip_info(esp_netif_t *esp_netif, esp_netif_ip_info_t *ip_
 
 esp_err_t esp_netif_get_ip6_linklocal(esp_netif_t *esp_netif, esp_ip6_addr_t *if_ip6)
 {
+    if (!s_ip6_linklocal) {
+        return ESP_FAIL;
+    }
     if_ip6->addr[0] = 0xFE80;
     if_ip6->addr[1] = 0x0000;
     if_ip6->addr[2] = 0x0000;
@@ -81,7 +103,7 @@ int esp_netif_get_all_ip6(esp_netif_t *esp_netif, esp_ip6_addr_t if_ip6[])
     if_ip6[0].addr[1] = 0x0000;
     if_ip6[0].addr[2] = 0x0000;
     if_ip6[0].addr[3] = 0x0001;
-    return 1;
+    return s_ip6_count;
 }
 
 

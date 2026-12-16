@@ -1219,7 +1219,102 @@ static uint16_t append_aaaa_record(uint8_t *packet, uint16_t *index, const char 
     record_length += part_length;
     return record_length;
 }
+#endif /* CONFIG_LWIP_IPV6 */
+
+/**
+ * @brief  appends an NSEC record that says the host has an A record and no AAAA record (RFC 6762, section 6.1)
+ *
+ * Without it, a resolver that asks for both address types (e.g. getaddrinfo() on macOS) waits for the
+ * AAAA record of a host without an IPv6 address until it gives up, about 5 seconds.
+ *
+ * @param  packet       MDNS packet
+ * @param  index        offset in the packet
+ * @param  hostname     the host
+ * @param  flush        set the cache flush bit
+ *
+ * @return length of added data: 0 on error or length on success
+ */
+static uint16_t append_nsec_a_only_record(uint8_t *packet, uint16_t *index, const char *hostname, bool flush)
+{
+    const char *str[2] = { hostname, MDNS_UTILS_DEFAULT_DOMAIN };
+    if (mdns_utils_str_null_or_empty(hostname)) {
+        return 0;
+    }
+    const size_t host_len = strlen(hostname);
+    const size_t domain_len = strlen(MDNS_UTILS_DEFAULT_DOMAIN);
+    if (host_len > 63) {
+        return 0;
+    }
+    // Next domain name (the host's own name, not compressed) and the type bitmap: window 0, 1 byte, A (type 1)
+    const uint16_t data_len = 1 + host_len + 1 + domain_len + 1 + 3;
+    // Room for the owner name (at most as long as the next domain name), type, class, ttl, length and data
+    if ((*index + (1 + host_len + 1 + domain_len + 1) + 10 + data_len) > MDNS_MAX_PACKET_SIZE) {
+        return 0;
+    }
+    uint16_t record_length = append_fqdn(packet, index, str, 2, MDNS_MAX_PACKET_SIZE);
+    if (!record_length) {
+        return 0;
+    }
+    mdns_utils_append_u16(packet, index, MDNS_TYPE_NSEC);
+    mdns_utils_append_u16(packet, index, flush ? MDNS_CLASS_IN_FLUSH_CACHE : MDNS_CLASS_IN);
+    append_u32(packet, index, MDNS_ANSWER_AAAA_TTL);
+    mdns_utils_append_u16(packet, index, data_len);
+    mdns_utils_append_u8(packet, index, host_len);
+    memcpy(packet + *index, hostname, host_len);
+    *index += host_len;
+    mdns_utils_append_u8(packet, index, domain_len);
+    memcpy(packet + *index, MDNS_UTILS_DEFAULT_DOMAIN, domain_len);
+    *index += domain_len;
+    mdns_utils_append_u8(packet, index, 0);
+    mdns_utils_append_u8(packet, index, 0);
+    mdns_utils_append_u8(packet, index, 1);
+    mdns_utils_append_u8(packet, index, 0x40);
+    return record_length + 10 + data_len;
+}
+
+#ifdef CONFIG_LWIP_IPV4
+/**
+ * @brief  the IPv4 address that our own host announces on this interface in its A record
+ *
+ * @return the address, or 0 when the A record of this interface is not sent
+ */
+static uint32_t self_ipv4_addr(mdns_if_t tcpip_if)
+{
+    esp_netif_ip_info_t if_ip_info;
+    if (!mdns_priv_if_ready(tcpip_if, MDNS_IP_PROTOCOL_V4) && !mdns_priv_pcb_is_duplicate(tcpip_if, MDNS_IP_PROTOCOL_V4)) {
+        return 0;
+    }
+    // No IPv4 address (e.g. IPv6-only netif with DHCP client stopped): don't advertise A 0.0.0.0
+    if (esp_netif_get_ip_info(mdns_priv_get_esp_netif(tcpip_if), &if_ip_info)) {
+        return 0;
+    }
+    return if_ip_info.ip.addr;
+}
+#endif /* CONFIG_LWIP_IPV4 */
+
+/**
+ * @brief  appends the NSEC record of our own host for a AAAA record while it has no IPv6 address
+ *
+ * Only in answers and additional records (allow_nsec), not in the records of a probe, and not in a goodbye.
+ *
+ * @return number of added records
+ */
+static uint8_t append_no_ipv6_nsec(uint8_t *packet, uint16_t *index, mdns_out_answer_t *answer, mdns_if_t tcpip_if,
+                                   bool allow_nsec)
+{
+#ifdef CONFIG_LWIP_IPV4
+    if (!allow_nsec || answer->bye) {
+        return 0;
+    }
+    // Only for a host that sends its A record on this interface: the NSEC record lists A
+    if (self_ipv4_addr(tcpip_if) == 0) {
+        return 0;
+    }
+    return append_nsec_a_only_record(packet, index, mdns_priv_get_global_hostname(), answer->flush) > 0;
+#else
+    return 0;
 #endif
+}
 
 static uint8_t append_host_answer(uint8_t *packet, uint16_t *index, mdns_host_item_t *host,
                                   uint8_t address_type, bool flush, bool bye)
@@ -1254,7 +1349,8 @@ static uint8_t append_host_answer(uint8_t *packet, uint16_t *index, mdns_host_it
  *
  *  @return number of answers added to the packet
  */
-static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t *answer, mdns_if_t tcpip_if)
+static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t *answer, mdns_if_t tcpip_if,
+                             bool allow_nsec)
 {
     if (answer->host) {
         bool is_host_valid = (mdns_priv_get_self_host() == answer->host);
@@ -1294,15 +1390,11 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
     else if (answer->type == MDNS_TYPE_A) {
         if (answer->host == mdns_priv_get_self_host()) {
             esp_netif_ip_info_t if_ip_info;
-            if (!mdns_priv_if_ready(tcpip_if, MDNS_IP_PROTOCOL_V4) && !mdns_priv_pcb_is_duplicate(tcpip_if,
-                                                                                                  MDNS_IP_PROTOCOL_V4)) {
+            uint32_t ip4 = self_ipv4_addr(tcpip_if);
+            if (ip4 == 0) {
                 return 0;
             }
-            // No IPv4 address (e.g. IPv6-only netif with DHCP client stopped): don't advertise A 0.0.0.0
-            if (esp_netif_get_ip_info(mdns_priv_get_esp_netif(tcpip_if), &if_ip_info) || if_ip_info.ip.addr == 0) {
-                return 0;
-            }
-            if (append_a_record(packet, index, mdns_priv_get_global_hostname(), if_ip_info.ip.addr, answer->flush, answer->bye) <= 0) {
+            if (append_a_record(packet, index, mdns_priv_get_global_hostname(), ip4, answer->flush, answer->bye) <= 0) {
                 return 0;
             }
             if (!mdns_priv_pcb_check_for_duplicates(tcpip_if)) {
@@ -1325,13 +1417,20 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
     else if (answer->type == MDNS_TYPE_AAAA) {
         if (answer->host == mdns_priv_get_self_host()) {
             struct esp_ip6_addr if_ip6s[NETIF_IPV6_MAX_NUMS];
-            uint8_t count = 0;
+            uint8_t count = esp_netif_get_all_ip6(mdns_priv_get_esp_netif(tcpip_if), if_ip6s);
+            assert(count <= NETIF_IPV6_MAX_NUMS);
+            // The link-local address of the other interface on the same network, sent with ours
+            struct esp_ip6_addr other_ip6;
+            bool has_other_ip6 = mdns_priv_pcb_check_for_duplicates(tcpip_if) &&
+                                 !esp_netif_get_ip6_linklocal(mdns_priv_get_esp_netif(
+                                                                  mdns_priv_netif_get_other_interface(tcpip_if)), &other_ip6);
+            if (count == 0 && !has_other_ip6) {
+                return append_no_ipv6_nsec(packet, index, answer, tcpip_if, allow_nsec);
+            }
             if (!mdns_priv_if_ready(tcpip_if, MDNS_IP_PROTOCOL_V6) && !mdns_priv_pcb_is_duplicate(tcpip_if,
                                                                                                   MDNS_IP_PROTOCOL_V6)) {
                 return 0;
             }
-            count = esp_netif_get_all_ip6(mdns_priv_get_esp_netif(tcpip_if), if_ip6s);
-            assert(count <= NETIF_IPV6_MAX_NUMS);
             for (int i = 0; i < count; i++) {
                 if (mdns_utils_ipv6_address_is_zero(if_ip6s[i])) {
                     return 0;
@@ -1341,13 +1440,7 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
                     return 0;
                 }
             }
-            if (!mdns_priv_pcb_check_for_duplicates(tcpip_if)) {
-                return count;
-            }
-
-            mdns_if_t other_if = mdns_priv_netif_get_other_interface(tcpip_if);
-            struct esp_ip6_addr other_ip6;
-            if (esp_netif_get_ip6_linklocal(mdns_priv_get_esp_netif(other_if), &other_ip6)) {
+            if (!has_other_ip6) {
                 return count;
             }
             if (append_aaaa_record(packet, index, mdns_priv_get_global_hostname(), (uint8_t *)other_ip6.addr,
@@ -1359,6 +1452,10 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
             return append_host_answer(packet, index, answer->host, ESP_IPADDR_TYPE_V6, answer->flush,
                                       answer->bye);
         }
+    }
+#else
+    else if (answer->type == MDNS_TYPE_AAAA && answer->host == mdns_priv_get_self_host()) {
+        return append_no_ipv6_nsec(packet, index, answer, tcpip_if, allow_nsec);
     }
 #endif /* CONFIG_LWIP_IPV6 */
     return 0;
@@ -1482,7 +1579,7 @@ void mdns_priv_dispatch_tx_packet(mdns_tx_packet_t *p)
     count = 0;
     a = p->answers;
     while (a) {
-        count += append_answer(packet, &index, a, p->tcpip_if);
+        count += append_answer(packet, &index, a, p->tcpip_if, true);
         a = a->next;
     }
     set_u16(packet, MDNS_HEAD_ANSWERS_OFFSET, count);
@@ -1490,7 +1587,7 @@ void mdns_priv_dispatch_tx_packet(mdns_tx_packet_t *p)
     count = 0;
     a = p->servers;
     while (a) {
-        count += append_answer(packet, &index, a, p->tcpip_if);
+        count += append_answer(packet, &index, a, p->tcpip_if, false);
         a = a->next;
     }
     set_u16(packet, MDNS_HEAD_SERVERS_OFFSET, count);
@@ -1498,7 +1595,7 @@ void mdns_priv_dispatch_tx_packet(mdns_tx_packet_t *p)
     count = 0;
     a = p->additional;
     while (a) {
-        count += append_answer(packet, &index, a, p->tcpip_if);
+        count += append_answer(packet, &index, a, p->tcpip_if, true);
         a = a->next;
     }
     set_u16(packet, MDNS_HEAD_ADDITIONAL_OFFSET, count);
