@@ -118,6 +118,7 @@ jobs:
           - test_sender
           - test_cache
           - test_browse
+          - test_netif
 
     runs-on: ubuntu-22.04
     container: espressif/idf:${{ matrix.idf_ver }}
