@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -17,6 +17,12 @@ extern "C" {
  * @note Called from the main module (deinit and event handler)
  */
 void mdns_priv_pcb_disable(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol);
+
+/**
+ * @brief Disable the PCBs of both protocols for the selected interface, then clear its netif
+ * @note Called from mdns_unregister_netif(), while the caller still owns the netif
+ */
+void mdns_priv_pcb_unregister(mdns_if_t tcpip_if);
 
 /**
  * @brief Enable the PCB for the selected interface and protocol
