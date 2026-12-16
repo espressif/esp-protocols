@@ -25,6 +25,12 @@
 |  int | [**mosq\_broker\_run**](#function-mosq_broker_run) (struct [**mosq\_broker\_config**](#struct-mosq_broker_config) \*config) <br>_Start mosquitto broker._ |
 |  void | [**mosq\_broker\_stop**](#function-mosq_broker_stop) (void) <br>_Stops running broker._ |
 
+## Macros
+
+| Type | Name |
+| ---: | :--- |
+| define  | [**MOSQ\_MAX\_INFLIGHT\_MESSAGES\_DEFAULT**](#define-mosq_max_inflight_messages_default)  20<br> |
+| define  | [**MOSQ\_MAX\_QUEUED\_MESSAGES\_DEFAULT**](#define-mosq_max_queued_messages_default)  1000<br> |
 
 ## Structures and Types Documentation
 
@@ -41,6 +47,16 @@ Variables:
 -  void(\* handle_message_cb  <br>On message callback. If configured, user function is called whenever mosquitto processes a message.
 
 -  const char \* host  <br>Address on which the broker is listening for connections
+
+-  int max_inflight_messages  <br>Max unacknowledged QoS&gt;0 messages in flight per client. 0 means use MOSQ\_MAX\_INFLIGHT\_MESSAGES\_DEFAULT (20). Must be &lt; 65535, otherwise mosq\_broker\_run() fails with MOSQ\_ERR\_INVAL.
+
+-  uint32\_t max_packet_size  <br>Maximum MQTT packet size in bytes advertised to clients. 0 means unlimited (Mosquitto default). When set, must be &gt;= 20, otherwise mosq\_broker\_run() fails with MOSQ\_ERR\_INVAL.
+
+-  size\_t max_queued_bytes  <br>Per-client limit on queued message payload bytes. 0 means unlimited (Mosquitto default). Used together with max\_queued\_messages when both are set.
+
+-  int max_queued_messages  <br>Per-client limit on messages waiting to be sent / ACKed. Caps memory growth when a subscriber stalls (e.g. QoS 1 without PUBACK). 0 means use MOSQ\_MAX\_QUEUED\_MESSAGES\_DEFAULT (1000).
+
+-  uint32\_t message_size_limit  <br>Maximum PUBLISH/Will payload size in bytes. 0 means unlimited (Mosquitto default). Prefer max\_packet\_size for new code; this mirrors Mosquitto's legacy option. Must be &lt;= 268435455 (MQTT\_MAX\_PAYLOAD), otherwise mosq\_broker\_run() fails with MOSQ\_ERR\_INVAL.
 
 -  int port  <br>Port number of the broker to listen to
 
@@ -97,3 +113,22 @@ void mosq_broker_stop (
 **Note:**
 
 After calling this API, function mosq\_broker\_run() unblocks and returns.
+
+## Macros Documentation
+
+### define `MOSQ_MAX_INFLIGHT_MESSAGES_DEFAULT`
+
+```c
+#define MOSQ_MAX_INFLIGHT_MESSAGES_DEFAULT 20
+```
+
+
+Default max\_inflight\_messages when [**mosq\_broker\_config::max\_inflight\_messages**](#variable-max_inflight_messages) is 0
+### define `MOSQ_MAX_QUEUED_MESSAGES_DEFAULT`
+
+```c
+#define MOSQ_MAX_QUEUED_MESSAGES_DEFAULT 1000
+```
+
+
+Default max\_queued\_messages when [**mosq\_broker\_config::max\_queued\_messages**](#variable-max_queued_messages) is 0

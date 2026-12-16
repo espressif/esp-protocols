@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.0.20~10](https://github.com/espressif/esp-protocols/commits/mosq-v2.0.20_10)
+
+### Features
+
+- Expose size/message related configs ([34729b03](https://github.com/espressif/esp-protocols/commit/34729b03))
+- Add support for configurable/SPIRAM allocation ([3ee297a1](https://github.com/espressif/esp-protocols/commit/3ee297a1))
+
+### Bug Fixes
+
+- Validate config options before applying ([667784ad](https://github.com/espressif/esp-protocols/commit/667784ad))
+- Update example's cert per mbedtls-3.6.8 bump on v5.4 ([8856dfc9](https://github.com/espressif/esp-protocols/commit/8856dfc9))
+- Workaround upstream macro issue to build cleanly ([ad3d3a91](https://github.com/espressif/esp-protocols/commit/ad3d3a91))
+
 ## [2.0.20~9](https://github.com/espressif/esp-protocols/commits/mosq-v2.0.20_9)
 
 ### Bug Fixes
