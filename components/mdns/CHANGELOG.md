@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.16.1](https://github.com/espressif/esp-protocols/commits/mdns-v1.16.1)
+
+### Bug Fixes
+
+- Leave the multicast group when the PCB init fails ([4646461b](https://github.com/espressif/esp-protocols/commit/4646461b))
+- Initialize the duplicate interface of every netif slot ([efe3f8d6](https://github.com/espressif/esp-protocols/commit/efe3f8d6))
+- Disable the PCBs of an unregistered netif ([3a82dea2](https://github.com/espressif/esp-protocols/commit/3a82dea2), [#1218](https://github.com/espressif/esp-protocols/issues/1218))
+- Initialize the zone of received IPv6 addresses ([29d3065b](https://github.com/espressif/esp-protocols/commit/29d3065b), [#1215](https://github.com/espressif/esp-protocols/issues/1215))
+- Leave the multicast groups of a netif that is down ([cb5e00ac](https://github.com/espressif/esp-protocols/commit/cb5e00ac), [#1220](https://github.com/espressif/esp-protocols/issues/1220))
+- Leave the multicast group of each disabled protocol ([6487741a](https://github.com/espressif/esp-protocols/commit/6487741a))
+
+### Updated
+
+- test(mdns): Add PCB lifecycle tests to the host test_netif suite ([9aa82ca8](https://github.com/espressif/esp-protocols/commit/9aa82ca8))
+- test(mdns): Move the netif tests to a test_netif suite ([9e36d119](https://github.com/espressif/esp-protocols/commit/9e36d119))
+
 ## [1.16.0](https://github.com/espressif/esp-protocols/commits/mdns-v1.16.0)
 
 ### Features

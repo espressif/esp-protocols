@@ -44,6 +44,8 @@ size_t mdns_test_tx_capture_count(void)
 static bool s_track_ready;
 static bool s_ready[MDNS_MAX_INTERFACES][MDNS_IP_PROTOCOL_MAX];
 static size_t s_init_count[MDNS_MAX_INTERFACES][MDNS_IP_PROTOCOL_MAX];
+static size_t s_deinit_count[MDNS_MAX_INTERFACES][MDNS_IP_PROTOCOL_MAX];
+static bool s_fail_init;
 static esp_netif_t *s_deinit_netif[MDNS_MAX_INTERFACES][MDNS_IP_PROTOCOL_MAX];
 
 void mdns_test_networking_track_ready(bool track)
@@ -51,12 +53,24 @@ void mdns_test_networking_track_ready(bool track)
     s_track_ready = track;
     memset(s_ready, 0, sizeof(s_ready));
     memset(s_init_count, 0, sizeof(s_init_count));
+    memset(s_deinit_count, 0, sizeof(s_deinit_count));
+    s_fail_init = false;
     memset(s_deinit_netif, 0, sizeof(s_deinit_netif));
 }
 
 size_t mdns_test_networking_init_count(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 {
     return s_init_count[tcpip_if][ip_protocol];
+}
+
+size_t mdns_test_networking_deinit_count(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
+{
+    return s_deinit_count[tcpip_if][ip_protocol];
+}
+
+void mdns_test_networking_fail_init(bool fail)
+{
+    s_fail_init = fail;
 }
 
 esp_netif_t *mdns_test_networking_deinit_netif(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
@@ -74,8 +88,11 @@ bool mdns_priv_if_ready(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 
 esp_err_t mdns_priv_if_init(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 {
-    s_ready[tcpip_if][ip_protocol] = true;
+    if (s_fail_init) {
+        return ESP_FAIL;
+    }
     s_init_count[tcpip_if][ip_protocol]++;
+    s_ready[tcpip_if][ip_protocol] = true;
     return ESP_OK;
 }
 
@@ -84,6 +101,7 @@ esp_err_t mdns_priv_if_deinit(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol
     if (s_track_ready) {
         s_deinit_netif[tcpip_if][ip_protocol] = mdns_priv_get_esp_netif(tcpip_if);
     }
+    s_deinit_count[tcpip_if][ip_protocol]++;
     s_ready[tcpip_if][ip_protocol] = false;
     return ESP_OK;
 }

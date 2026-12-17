@@ -30,6 +30,7 @@ Available test suites (pass one to `-DUNIT_TESTS=`):
 | `test_sender` | Packet send path |
 | `test_browse` | Browse lifecycle, cache replay, service filtering, goodbye/rediscovery |
 | `test_cache` | Cached record insert/update/remove, sync batching, and result projection |
+| `test_netif` | Netif registration, unregistration and per-slot interface state |
 
 Example — build and run the receiver tests:
 

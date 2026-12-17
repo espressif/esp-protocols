@@ -11,8 +11,8 @@ endif()
 project(mdns_host_unit_test C)
 
 # Unit tests are enabled only for a real suite name (fuzz builds leave this OFF).
-set(UNIT_TESTS "OFF" CACHE STRING "Unit tests: OFF, test_receiver, test_sender, test_cache, test_browse")
-set_property(CACHE UNIT_TESTS PROPERTY STRINGS OFF test_receiver test_sender test_cache test_browse)
+set(UNIT_TESTS "OFF" CACHE STRING "Unit tests: OFF, test_receiver, test_sender, test_cache, test_browse, test_netif")
+set_property(CACHE UNIT_TESTS PROPERTY STRINGS OFF test_receiver test_sender test_cache test_browse test_netif)
 
 if(UNIT_TESTS AND NOT UNIT_TESTS STREQUAL "OFF")
     set(ENABLE_UNIT_TESTS 1)

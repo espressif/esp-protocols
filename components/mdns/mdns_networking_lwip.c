@@ -297,6 +297,8 @@ static esp_err_t pcb_if_init(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 
     err = pcb_init();
     if (err) {
+        // Undo the join, as the protocol is not marked as joined and pcb_if_deinit() skips it
+        join_group(tcpip_if, ip_protocol, false);
         return err;
     }
     s_interfaces[tcpip_if].proto |= (ip_protocol == MDNS_IP_PROTOCOL_V4 ? PROTO_IPV4 : PROTO_IPV6);

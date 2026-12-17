@@ -24,15 +24,29 @@ size_t mdns_test_tx_capture_count(void);
  *
  * With tracking off (the default), every interface is ready. With tracking on, an interface is
  * ready only between mdns_priv_if_init() and mdns_priv_if_deinit(). Each call resets the readiness,
- * the init counts and the recorded deinit netifs.
+ * the init and deinit counts, the recorded deinit netifs and the init failure.
  */
 void mdns_test_networking_track_ready(bool track);
 
 /**
- * @brief  Number of mdns_priv_if_init() calls for an interface since the last
+ * @brief  Number of successful mdns_priv_if_init() calls for an interface since the last
  *         mdns_test_networking_track_ready()
  */
 size_t mdns_test_networking_init_count(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol);
+
+/**
+ * @brief  Number of mdns_priv_if_deinit() calls for an interface since the last
+ *         mdns_test_networking_track_ready()
+ */
+size_t mdns_test_networking_deinit_count(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol);
+
+/**
+ * @brief  Make mdns_priv_if_init() fail, leaving the interface not ready
+ *
+ * A failed call joins nothing, so it is not counted. mdns_test_networking_track_ready() clears
+ * the failure.
+ */
+void mdns_test_networking_fail_init(bool fail);
 
 /**
  * @brief  Netif of an interface at its last mdns_priv_if_deinit() call since the last
