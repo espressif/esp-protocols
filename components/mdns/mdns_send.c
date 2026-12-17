@@ -1561,7 +1561,9 @@ void mdns_priv_dispatch_tx_packet(mdns_tx_packet_t *p)
     }
     if (p->self_host_queries) {
         /* Check what address types the interface actually has, independent of
-         * known-answer suppression that may have omitted records from this packet */
+         * known-answer suppression that may have omitted records from this packet.
+         * Also check the paired duplicate interface (WiFi+Ethernet on the same
+         * subnet) since append_answer() includes addresses from both. */
         uint32_t has_address_types = 0;
 #ifdef CONFIG_LWIP_IPV4
         {
@@ -1583,10 +1585,22 @@ void mdns_priv_dispatch_tx_packet(mdns_tx_packet_t *p)
                 ip6_count > 0 && !mdns_utils_ipv6_address_is_zero(if_ip6s[0])) {
                 has_address_types |= MDNS_NEGATIVE_ANSWER_BITMAP >> MDNS_TYPE_AAAA;
             }
+            /* append_answer() also includes the duplicate interface's link-local
+             * IPv6 address.  Account for it so the NSEC bitmap stays consistent
+             * with the AAAA records actually present in the response. */
+            if (!(has_address_types & (MDNS_NEGATIVE_ANSWER_BITMAP >> MDNS_TYPE_AAAA)) &&
+                mdns_priv_pcb_check_for_duplicates(p->tcpip_if)) {
+                mdns_if_t other_if = mdns_priv_netif_get_other_interface(p->tcpip_if);
+                struct esp_ip6_addr other_ip6;
+                if (!esp_netif_get_ip6_linklocal(mdns_priv_get_esp_netif(other_if), &other_ip6) &&
+                    !mdns_utils_ipv6_address_is_zero(other_ip6)) {
+                    has_address_types |= MDNS_NEGATIVE_ANSWER_BITMAP >> MDNS_TYPE_AAAA;
+                }
+            }
         }
 #endif
         uint32_t missing_types = p->self_host_queries & ~has_address_types;
-        if (missing_types) {
+        if (missing_types && has_address_types) {
             count += append_nsec_record(packet, &index, has_address_types);
         }
     }
