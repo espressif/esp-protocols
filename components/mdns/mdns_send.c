@@ -1221,24 +1221,27 @@ static uint16_t append_aaaa_record(uint8_t *packet, uint16_t *index, const char 
 }
 #endif /* CONFIG_LWIP_IPV6 */
 
-#ifdef CONFIG_LWIP_IPV4
 /**
- * @brief  appends an NSEC record that says the host has an A record and no AAAA record (RFC 6762, section 6.1)
+ * @brief  appends an NSEC record of our own host that says which address types it has (RFC 6762, section 6.1)
  *
  * Without it, a resolver that asks for both address types (e.g. getaddrinfo() on macOS) waits for the
- * AAAA record of a host without an IPv6 address until it gives up, about 5 seconds.
+ * record of a type the host does not have until it gives up, about 5 seconds.
+ * The type bitmap lists the types that the host has, so the types that are not listed do not exist.
  *
  * @param  packet       MDNS packet
  * @param  index        offset in the packet
  * @param  hostname     the host
  * @param  flush        set the cache flush bit
+ * @param  has_a        the host has an A record
+ * @param  has_aaaa     the host has a AAAA record
  *
  * @return length of added data: 0 on error or length on success
  */
-static uint16_t append_nsec_a_only_record(uint8_t *packet, uint16_t *index, const char *hostname, bool flush)
+static uint16_t append_nsec_record(uint8_t *packet, uint16_t *index, const char *hostname, bool flush,
+                                   bool has_a, bool has_aaaa)
 {
     const char *str[2] = { hostname, MDNS_UTILS_DEFAULT_DOMAIN };
-    if (mdns_utils_str_null_or_empty(hostname)) {
+    if (mdns_utils_str_null_or_empty(hostname) || (!has_a && !has_aaaa)) {
         return 0;
     }
     const size_t host_len = strlen(hostname);
@@ -1246,8 +1249,11 @@ static uint16_t append_nsec_a_only_record(uint8_t *packet, uint16_t *index, cons
     if (host_len > 63) {
         return 0;
     }
-    // Next domain name (the host's own name, not compressed) and the type bitmap: window 0, 1 byte, A (type 1)
-    const uint16_t data_len = 1 + host_len + 1 + domain_len + 1 + 3;
+    // Type bitmap of window 0: A (type 1) is in byte 0, AAAA (type 28) in byte 3; trailing zero bytes are left out
+    uint8_t bitmap[4] = { has_a ? 0x40 : 0, 0, 0, has_aaaa ? 0x08 : 0 };
+    const uint8_t bitmap_len = has_aaaa ? 4 : 1;
+    // Next domain name (the host's own name, not compressed), window number, bitmap length and the bitmap
+    const uint16_t data_len = 1 + host_len + 1 + domain_len + 1 + 2 + bitmap_len;
     // Room for the owner name (at most as long as the next domain name), type, class, ttl, length and data
     if ((*index + (1 + host_len + 1 + domain_len + 1) + 10 + data_len) > MDNS_MAX_PACKET_SIZE) {
         return 0;
@@ -1267,53 +1273,89 @@ static uint16_t append_nsec_a_only_record(uint8_t *packet, uint16_t *index, cons
     memcpy(packet + *index, MDNS_UTILS_DEFAULT_DOMAIN, domain_len);
     *index += domain_len;
     mdns_utils_append_u8(packet, index, 0);
-    mdns_utils_append_u8(packet, index, 0);
-    mdns_utils_append_u8(packet, index, 1);
-    mdns_utils_append_u8(packet, index, 0x40);
+    mdns_utils_append_u8(packet, index, 0);                 // window number
+    mdns_utils_append_u8(packet, index, bitmap_len);
+    for (int i = 0; i < bitmap_len; i++) {
+        mdns_utils_append_u8(packet, index, bitmap[i]);
+    }
     return record_length + 10 + data_len;
 }
 
 /**
- * @brief  the IPv4 address that our own host announces on this interface in its A record
- *
- * @return the address, or 0 when the A record of this interface is not sent
+ * State of an address type of our own host on an interface:
+ * there is no address, there is one but it is not sent yet (the PCB is not ready), or it is sent
  */
-static uint32_t self_ipv4_addr(mdns_if_t tcpip_if)
+typedef enum {
+    SELF_ADDR_NONE,
+    SELF_ADDR_PENDING,
+    SELF_ADDR_READY,
+} self_addr_state_t;
+
+static self_addr_state_t self_ipv4_state(mdns_if_t tcpip_if, uint32_t *ip4)
 {
+    *ip4 = 0;
+#ifdef CONFIG_LWIP_IPV4
     esp_netif_ip_info_t if_ip_info;
-    if (!mdns_priv_if_ready(tcpip_if, MDNS_IP_PROTOCOL_V4) && !mdns_priv_pcb_is_duplicate(tcpip_if, MDNS_IP_PROTOCOL_V4)) {
-        return 0;
-    }
     // No IPv4 address (e.g. IPv6-only netif with DHCP client stopped): don't advertise A 0.0.0.0
-    if (esp_netif_get_ip_info(mdns_priv_get_esp_netif(tcpip_if), &if_ip_info)) {
-        return 0;
+    if (esp_netif_get_ip_info(mdns_priv_get_esp_netif(tcpip_if), &if_ip_info) || if_ip_info.ip.addr == 0) {
+        return SELF_ADDR_NONE;
     }
-    return if_ip_info.ip.addr;
+    if (!mdns_priv_if_ready(tcpip_if, MDNS_IP_PROTOCOL_V4) && !mdns_priv_pcb_is_duplicate(tcpip_if, MDNS_IP_PROTOCOL_V4)) {
+        return SELF_ADDR_PENDING;
+    }
+    *ip4 = if_ip_info.ip.addr;
+    return SELF_ADDR_READY;
+#else
+    return SELF_ADDR_NONE;
+#endif
 }
-#endif /* CONFIG_LWIP_IPV4 */
+
+static self_addr_state_t self_ipv6_state(mdns_if_t tcpip_if)
+{
+#ifdef CONFIG_LWIP_IPV6
+    struct esp_ip6_addr if_ip6s[NETIF_IPV6_MAX_NUMS];
+    struct esp_ip6_addr other_ip6;
+    // Our addresses, or the link-local address of the other interface on the same network
+    bool has_ip6 = esp_netif_get_all_ip6(mdns_priv_get_esp_netif(tcpip_if), if_ip6s) > 0 ||
+                   (mdns_priv_pcb_check_for_duplicates(tcpip_if) &&
+                    !esp_netif_get_ip6_linklocal(mdns_priv_get_esp_netif(mdns_priv_netif_get_other_interface(tcpip_if)),
+                                                 &other_ip6));
+    if (!has_ip6) {
+        return SELF_ADDR_NONE;
+    }
+    if (!mdns_priv_if_ready(tcpip_if, MDNS_IP_PROTOCOL_V6) && !mdns_priv_pcb_is_duplicate(tcpip_if, MDNS_IP_PROTOCOL_V6)) {
+        return SELF_ADDR_PENDING;
+    }
+    return SELF_ADDR_READY;
+#else
+    return SELF_ADDR_NONE;
+#endif
+}
 
 /**
- * @brief  appends the NSEC record of our own host for a AAAA record while it has no IPv6 address
+ * @brief  appends the NSEC record of our own host, called when the A or the AAAA record of an answer is not sent
  *
+ * The NSEC record is sent when the host has one address type and no address at all of the other type.
+ * It lists the type the host has. It is not sent while an address is pending, which would deny it, and not when
+ * the host has no address at all.
  * Only in answers and additional records (allow_nsec), not in the records of a probe, and not in a goodbye.
  *
  * @return number of added records
  */
-static uint8_t append_no_ipv6_nsec(uint8_t *packet, uint16_t *index, mdns_out_answer_t *answer, mdns_if_t tcpip_if,
-                                   bool allow_nsec)
+static uint8_t append_self_nsec(uint8_t *packet, uint16_t *index, mdns_out_answer_t *answer, mdns_if_t tcpip_if,
+                                bool allow_nsec)
 {
-#ifdef CONFIG_LWIP_IPV4
     if (!allow_nsec || answer->bye) {
         return 0;
     }
-    // Only for a host that sends its A record on this interface: the NSEC record lists A
-    if (self_ipv4_addr(tcpip_if) == 0) {
+    uint32_t ip4;
+    self_addr_state_t a = self_ipv4_state(tcpip_if, &ip4);
+    self_addr_state_t aaaa = self_ipv6_state(tcpip_if);
+    if (!((a == SELF_ADDR_READY && aaaa == SELF_ADDR_NONE) || (a == SELF_ADDR_NONE && aaaa == SELF_ADDR_READY))) {
         return 0;
     }
-    return append_nsec_a_only_record(packet, index, mdns_priv_get_global_hostname(), answer->flush) > 0;
-#else
-    return 0;
-#endif
+    return append_nsec_record(packet, index, mdns_priv_get_global_hostname(), answer->flush,
+                              a == SELF_ADDR_READY, aaaa == SELF_ADDR_READY) > 0;
 }
 
 static uint8_t append_host_answer(uint8_t *packet, uint16_t *index, mdns_host_item_t *host,
@@ -1390,9 +1432,9 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
     else if (answer->type == MDNS_TYPE_A) {
         if (answer->host == mdns_priv_get_self_host()) {
             esp_netif_ip_info_t if_ip_info;
-            uint32_t ip4 = self_ipv4_addr(tcpip_if);
-            if (ip4 == 0) {
-                return 0;
+            uint32_t ip4;
+            if (self_ipv4_state(tcpip_if, &ip4) != SELF_ADDR_READY) {
+                return append_self_nsec(packet, index, answer, tcpip_if, allow_nsec);
             }
             if (append_a_record(packet, index, mdns_priv_get_global_hostname(), ip4, answer->flush, answer->bye) <= 0) {
                 return 0;
@@ -1412,6 +1454,10 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
             return append_host_answer(packet, index, answer->host, ESP_IPADDR_TYPE_V4, answer->flush, answer->bye);
         }
     }
+#else
+    else if (answer->type == MDNS_TYPE_A && answer->host == mdns_priv_get_self_host()) {
+        return append_self_nsec(packet, index, answer, tcpip_if, allow_nsec);
+    }
 #endif /* CONFIG_LWIP_IPV4 */
 #ifdef CONFIG_LWIP_IPV6
     else if (answer->type == MDNS_TYPE_AAAA) {
@@ -1425,7 +1471,7 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
                                  !esp_netif_get_ip6_linklocal(mdns_priv_get_esp_netif(
                                                                   mdns_priv_netif_get_other_interface(tcpip_if)), &other_ip6);
             if (count == 0 && !has_other_ip6) {
-                return append_no_ipv6_nsec(packet, index, answer, tcpip_if, allow_nsec);
+                return append_self_nsec(packet, index, answer, tcpip_if, allow_nsec);
             }
             if (!mdns_priv_if_ready(tcpip_if, MDNS_IP_PROTOCOL_V6) && !mdns_priv_pcb_is_duplicate(tcpip_if,
                                                                                                   MDNS_IP_PROTOCOL_V6)) {
@@ -1455,7 +1501,7 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
     }
 #else
     else if (answer->type == MDNS_TYPE_AAAA && answer->host == mdns_priv_get_self_host()) {
-        return append_no_ipv6_nsec(packet, index, answer, tcpip_if, allow_nsec);
+        return append_self_nsec(packet, index, answer, tcpip_if, allow_nsec);
     }
 #endif /* CONFIG_LWIP_IPV6 */
     return 0;
