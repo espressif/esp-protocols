@@ -129,11 +129,11 @@ static uint16_t read_u16(const uint8_t *data)
  * Sends the AAAA record of our own host ("test.local") in the given section of a packet.
  * Returns the number of records in that section of the sent packet.
  */
-static uint16_t send_self_aaaa(bool in_probe_records, bool bye)
+static uint16_t send_self_record(uint16_t type, bool in_probe_records, bool bye)
 {
     mdns_tx_packet_t *packet = mdns_priv_alloc_packet(0, MDNS_IP_PROTOCOL_V4);
     TEST_ASSERT_NOT_NULL(packet);
-    TEST_ASSERT_TRUE(mdns_priv_create_answer(in_probe_records ? &packet->servers : &packet->answers, MDNS_TYPE_AAAA,
+    TEST_ASSERT_TRUE(mdns_priv_create_answer(in_probe_records ? &packet->servers : &packet->answers, type,
                                              NULL, mdns_priv_get_self_host(), true, bye));
     mdns_test_tx_capture_clear();
     mdns_priv_dispatch_tx_packet(packet);
@@ -141,6 +141,16 @@ static uint16_t send_self_aaaa(bool in_probe_records, bool bye)
     TEST_ASSERT_EQUAL_size_t(1, mdns_test_tx_capture_count());
     const uint8_t *pkt = mdns_test_tx_capture_data();
     return read_u16(pkt + (in_probe_records ? MDNS_HEAD_SERVERS_OFFSET : MDNS_HEAD_ANSWERS_OFFSET));
+}
+
+static uint16_t send_self_aaaa(bool in_probe_records, bool bye)
+{
+    return send_self_record(MDNS_TYPE_AAAA, in_probe_records, bye);
+}
+
+static uint16_t send_self_a(bool in_probe_records, bool bye)
+{
+    return send_self_record(MDNS_TYPE_A, in_probe_records, bye);
 }
 
 /*
@@ -218,6 +228,90 @@ static void test_aaaa_without_ipv6_on_both_duplicate_interfaces_sends_nsec(void)
     TEST_ASSERT_EQUAL_UINT16(MDNS_TYPE_NSEC, read_u16(record + 12)); // after the owner name "test.local"
 }
 
+/*
+ * Without an IPv4 address (IPv6-only host), the A record of our own host becomes an NSEC record that lists only AAAA.
+ */
+static void test_a_without_ipv4_sends_nsec(void)
+{
+    static const uint8_t expected[] = {
+        4, 't', 'e', 's', 't', 5, 'l', 'o', 'c', 'a', 'l', 0,   // owner: test.local
+        0x00, 0x2F,                                             // type NSEC
+        0x80, 0x01,                                             // class IN, cache flush
+        0x00, 0x00, 0x00, MDNS_ANSWER_AAAA_TTL,                 // TTL
+        0x00, 18,                                               // data length
+        4, 't', 'e', 's', 't', 5, 'l', 'o', 'c', 'a', 'l', 0,   // next domain name: test.local
+        0x00, 0x04, 0x00, 0x00, 0x00, 0x08,                     // type bitmap: AAAA (type 28)
+    };
+    mdns_test_set_ip4_addr(0);
+
+    TEST_ASSERT_EQUAL_UINT16(1, send_self_a(false, false));
+    TEST_ASSERT_EQUAL_size_t(MDNS_HEAD_LEN + sizeof(expected), mdns_test_tx_capture_len());
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, mdns_test_tx_capture_data() + MDNS_HEAD_LEN, sizeof(expected));
+
+    // Not in the records of a probe, and not in a goodbye
+    TEST_ASSERT_EQUAL_UINT16(0, send_self_a(true, false));
+    TEST_ASSERT_EQUAL_UINT16(0, send_self_a(false, true));
+
+    // IPv6 not ready yet: nothing, the NSEC record would list a AAAA record that is not sent
+    mdns_test_set_if_ready(MDNS_IP_PROTOCOL_V6, false);
+    TEST_ASSERT_EQUAL_UINT16(0, send_self_a(false, false));
+}
+
+/*
+ * A host with both address types sends both records and no NSEC record
+ */
+static void test_a_with_ipv4_sends_a(void)
+{
+    TEST_ASSERT_EQUAL_UINT16(1, send_self_a(false, false));
+    const uint8_t *record = mdns_test_tx_capture_data() + MDNS_HEAD_LEN;
+    TEST_ASSERT_EQUAL_UINT16(MDNS_TYPE_A, read_u16(record + 12)); // after the owner name "test.local"
+}
+
+/*
+ * A packet that asks for both address types of an IPv4-only host (and of an IPv6-only host) has exactly one NSEC record
+ */
+static void test_both_address_types_send_one_nsec(void)
+{
+    for (int ipv6_only = 0; ipv6_only < 2; ipv6_only++) {
+        mdns_test_set_ip4_addr(ipv6_only ? 0 : 0xC0A80164);
+        mdns_test_set_ip6_count(ipv6_only ? 1 : 0);
+
+        mdns_tx_packet_t *packet = mdns_priv_alloc_packet(0, MDNS_IP_PROTOCOL_V4);
+        TEST_ASSERT_NOT_NULL(packet);
+        TEST_ASSERT_TRUE(mdns_priv_create_answer(&packet->answers, MDNS_TYPE_A, NULL, mdns_priv_get_self_host(), true, false));
+        TEST_ASSERT_TRUE(mdns_priv_create_answer(&packet->answers, MDNS_TYPE_AAAA, NULL, mdns_priv_get_self_host(), true, false));
+        mdns_test_tx_capture_clear();
+        mdns_priv_dispatch_tx_packet(packet);
+        mdns_priv_free_tx_packet(packet);
+        TEST_ASSERT_EQUAL_size_t(1, mdns_test_tx_capture_count());
+
+        const uint8_t *pkt = mdns_test_tx_capture_data();
+        const size_t len = mdns_test_tx_capture_len();
+        TEST_ASSERT_EQUAL_UINT16(2, read_u16(pkt + MDNS_HEAD_ANSWERS_OFFSET)); // the address record and the NSEC record
+        int nsec_count = 0;
+        for (size_t i = MDNS_HEAD_LEN; i + 12 + 2 <= len; i++) {
+            // owner "test.local", in full or as a pointer to it, followed by the type
+            if (memcmp(pkt + i, "\x04test\x05local\x00", 12) == 0 && read_u16(pkt + i + 12) == MDNS_TYPE_NSEC) {
+                nsec_count++;
+            } else if (pkt[i] == 0xC0 && pkt[i + 1] == MDNS_HEAD_LEN && read_u16(pkt + i + 2) == MDNS_TYPE_NSEC) {
+                nsec_count++;
+            }
+        }
+        TEST_ASSERT_EQUAL_INT(1, nsec_count);
+    }
+}
+
+/*
+ * Without any address, there is nothing to say: no NSEC record
+ */
+static void test_no_address_sends_no_nsec(void)
+{
+    mdns_test_set_ip4_addr(0);
+    mdns_test_set_ip6_count(0);
+    TEST_ASSERT_EQUAL_UINT16(0, send_self_a(false, false));
+    TEST_ASSERT_EQUAL_UINT16(0, send_self_aaaa(false, false));
+}
+
 void run_unity_tests(void)
 {
     UNITY_BEGIN();
@@ -230,6 +324,10 @@ void run_unity_tests(void)
     RUN_TEST(test_aaaa_with_ipv6_not_ready_sends_nothing);
     RUN_TEST(test_aaaa_without_ipv6_on_duplicate_interface_sends_other_aaaa);
     RUN_TEST(test_aaaa_without_ipv6_on_both_duplicate_interfaces_sends_nsec);
+    RUN_TEST(test_a_without_ipv4_sends_nsec);
+    RUN_TEST(test_a_with_ipv4_sends_a);
+    RUN_TEST(test_both_address_types_send_one_nsec);
+    RUN_TEST(test_no_address_sends_no_nsec);
 
     UNITY_END();
 }
