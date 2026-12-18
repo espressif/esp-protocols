@@ -620,6 +620,27 @@ static int check_srv_collision(mdns_service_t *service, uint16_t priority, uint1
 }
 
 /**
+ * @brief  Find the service that a parsed service name refers to
+ *
+ * A name with an instance matches only that instance; a name without one matches any instance.
+ * A service of this device is preferred over a service of a delegated host with the same name.
+ */
+static mdns_srv_item_t *get_service_item_for_name(mdns_name_t *name)
+{
+    const char *instance = mdns_utils_str_null_or_empty(name->host) ? NULL : name->host;
+    const char *hostnames[] = { mdns_priv_get_global_hostname(), NULL };
+    for (size_t i = 0; i < sizeof(hostnames) / sizeof(hostnames[0]); ++i) {
+        mdns_srv_item_t *srv = instance ?
+                               mdns_utils_get_service_item_instance(instance, name->service, name->proto, hostnames[i]) :
+                               mdns_utils_get_service_item(name->service, name->proto, hostnames[i]);
+        if (srv) {
+            return srv;
+        }
+    }
+    return NULL;
+}
+
+/**
  * @brief  Check if the parsed name is self-hosted, i.e. we should resolve conflicts
  */
 static bool is_name_selfhosted(mdns_name_t *name)
@@ -635,7 +656,7 @@ static bool is_name_selfhosted(mdns_name_t *name)
     }
 
     // service -- check if selfhosted service
-    mdns_srv_item_t *srv = mdns_utils_get_service_item(name->service, name->proto, NULL);
+    mdns_srv_item_t *srv = get_service_item_for_name(name);
     if (srv && strcasecmp(mdns_priv_get_global_hostname(), srv->service->hostname) == 0) {
         return true;
     }
@@ -978,7 +999,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
             } else if (!name->sub && is_ours(name)) {
                 ours = true;
                 if (name->service[0] && name->proto[0]) {
-                    service = mdns_utils_get_service_item(name->service, name->proto, NULL);
+                    service = get_service_item_for_name(name);
                 }
             } else {
                 if ((header.flags & MDNS_FLAGS_QUERY_REPSONSE) == 0 || record_type == MDNS_NS) {

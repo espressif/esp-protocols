@@ -330,6 +330,100 @@ static void mdns_priv_pcb_unregister_Callback(mdns_if_t tcpip_if, int cmock_num_
     mdns_priv_netif_disable(tcpip_if);
 }
 
+// Sends an authoritative SRV answer for an instance, from a host that wins the conflict with our record
+static void send_winning_srv_answer(const char *name)
+{
+    // Priority 0, weight 0, port 80, and a target host longer than ours, so that the other host wins
+    uint8_t srv_data[MDNS_SRV_FQDN_OFFSET + MDNS_NAME_BUF_LEN] = { 0, 0, 0, 0, 0, 80 };
+    size_t srv_data_len = MDNS_SRV_FQDN_OFFSET +
+                          encode_dns_name(srv_data + MDNS_SRV_FQDN_OFFSET, "a-much-longer-hostname-that-wins-the-conflict.local");
+
+    mdns_test_answer_t answers[] = {
+        { name, MDNS_TYPE_SRV, 1, 120, srv_data_len, srv_data }
+    };
+
+    size_t packet_len;
+    uint8_t *packet = create_mdns_test_packet(NULL, 0, answers, 1, NULL, 0, &packet_len);
+    TEST_ASSERT_NOT_NULL(packet);
+
+    // Our service is probing, so that losing the conflict renames it
+    mdns_priv_pcb_is_probing_ExpectAnyArgsAndReturn(true);
+    mdns_priv_pcb_set_probe_failed_ExpectAnyArgs();
+    // Authoritative answers are only accepted from the mDNS port
+    send_packet(true, false, packet, packet_len);
+    free(packet);
+}
+
+/*
+ * A conflict on an SRV record renames the service instance that the record names, and not
+ * another service of the same type and protocol.
+ */
+static void test_mdns_srv_conflict_renames_named_instance(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add("conflict-a", "_conflict", "_tcp", 80, NULL, 0));
+    // Added last, so it is the first service of this type in the service list
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add("conflict-b", "_conflict", "_tcp", 80, NULL, 0));
+
+    send_winning_srv_answer("conflict-a._conflict._tcp.local");
+
+    TEST_ASSERT_TRUE(mdns_service_exists_with_instance("conflict-a-2", "_conflict", "_tcp", NULL));
+    TEST_ASSERT_FALSE(mdns_service_exists_with_instance("conflict-a", "_conflict", "_tcp", NULL));
+    TEST_ASSERT_TRUE(mdns_service_exists_with_instance("conflict-b", "_conflict", "_tcp", NULL));
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove_for_host("conflict-a-2", "_conflict", "_tcp", NULL));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove_for_host("conflict-b", "_conflict", "_tcp", NULL));
+}
+
+/*
+ * A conflict on an SRV record for a service of this device is resolved when a service of a
+ * delegated host has the same type and protocol.
+ */
+static void test_mdns_srv_conflict_with_delegated_service_of_same_type(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_delegate_hostname_add("conflict-delegated", NULL));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add("conflict-self", "_conflict-mixed", "_tcp", 80, NULL, 0));
+    // Added last, so it is the first service of this type in the service list
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add_for_host("conflict-deleg", "_conflict-mixed", "_tcp",
+                                                        "conflict-delegated", 80, NULL, 0));
+
+    send_winning_srv_answer("conflict-self._conflict-mixed._tcp.local");
+
+    TEST_ASSERT_TRUE(mdns_service_exists_with_instance("conflict-self-2", "_conflict-mixed", "_tcp", NULL));
+    TEST_ASSERT_TRUE(mdns_service_exists_with_instance("conflict-deleg", "_conflict-mixed", "_tcp",
+                                                       "conflict-delegated"));
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove_for_host("conflict-self-2", "_conflict-mixed", "_tcp", NULL));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove_for_host("conflict-deleg", "_conflict-mixed", "_tcp",
+                                                           "conflict-delegated"));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_delegate_hostname_remove("conflict-delegated"));
+}
+
+/*
+ * A conflict on an SRV record for a service of this device is resolved when a service of a
+ * delegated host has the same instance name, type and protocol.
+ */
+static void test_mdns_srv_conflict_with_delegated_service_of_same_name(void)
+{
+    const char *self_host = mdns_priv_get_global_hostname();
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_delegate_hostname_add("conflict-same-host", NULL));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add("conflict-same", "_conflict-same", "_tcp", 80, NULL, 0));
+    // Added last, so it is the first service of this name in the service list
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add_for_host("conflict-same", "_conflict-same", "_tcp",
+                                                        "conflict-same-host", 80, NULL, 0));
+
+    send_winning_srv_answer("conflict-same._conflict-same._tcp.local");
+
+    TEST_ASSERT_TRUE(mdns_service_exists_with_instance("conflict-same-2", "_conflict-same", "_tcp", self_host));
+    TEST_ASSERT_FALSE(mdns_service_exists_with_instance("conflict-same", "_conflict-same", "_tcp", self_host));
+    TEST_ASSERT_TRUE(mdns_service_exists_with_instance("conflict-same", "_conflict-same", "_tcp",
+                                                       "conflict-same-host"));
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove_for_host("conflict-same-2", "_conflict-same", "_tcp", self_host));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove_for_host("conflict-same", "_conflict-same", "_tcp",
+                                                           "conflict-same-host"));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_delegate_hostname_remove("conflict-same-host"));
+}
+
 void setup_cmock(void)
 {
     mdns_priv_probe_all_pcbs_CMockIgnore();
@@ -368,6 +462,12 @@ void run_unity_tests(void)
     RUN_TEST(test_mdns_aaaa_zone);
 
     RUN_TEST(test_mdns_aaaa_zone_in_query_results);
+
+    RUN_TEST(test_mdns_srv_conflict_renames_named_instance);
+
+    RUN_TEST(test_mdns_srv_conflict_with_delegated_service_of_same_type);
+
+    RUN_TEST(test_mdns_srv_conflict_with_delegated_service_of_same_name);
 
     UNITY_END();
 }
