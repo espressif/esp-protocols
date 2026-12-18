@@ -1221,6 +1221,7 @@ static uint16_t append_aaaa_record(uint8_t *packet, uint16_t *index, const char 
 }
 #endif /* CONFIG_LWIP_IPV6 */
 
+#ifdef CONFIG_LWIP_IPV4
 /**
  * @brief  appends an NSEC record that says the host has an A record and no AAAA record (RFC 6762, section 6.1)
  *
@@ -1272,7 +1273,6 @@ static uint16_t append_nsec_a_only_record(uint8_t *packet, uint16_t *index, cons
     return record_length + 10 + data_len;
 }
 
-#ifdef CONFIG_LWIP_IPV4
 /**
  * @brief  the IPv4 address that our own host announces on this interface in its A record
  *
