@@ -204,6 +204,29 @@ typedef void (*mdns_browse_handler_t)(mdns_result_t *result, void *context);
 typedef void (*mdns_hostname_changed_cb_t)(const char *hostname, void *arg);
 
 /**
+ * @brief Service instance rename notifier
+ *
+ * Called from the mDNS service task after conflict resolution renames the
+ * instance of a service. The service has the new instance name when the
+ * callback is called. The application can use @p new_instance in later calls
+ * for that service. The string arguments remain valid until the callback
+ * returns.
+ *
+ * @warning Do not call mDNS APIs from this callback. The callback runs while
+ *          the mDNS service is processing a packet.
+ *
+ * @param service_type  The service type of the renamed service.
+ * @param proto         The protocol of the renamed service.
+ * @param hostname      The host of the renamed service, or NULL for a service
+ *                      of this device.
+ * @param old_instance  The instance name before the rename.
+ * @param new_instance  The instance name after the rename.
+ * @param arg           User context supplied when registering the callback.
+ */
+typedef void (*mdns_instance_renamed_cb_t)(const char *service_type, const char *proto, const char *hostname,
+                                           const char *old_instance, const char *new_instance, void *arg);
+
+/**
  * @brief  Initialize mDNS on given interface
  *
  * @return
@@ -250,6 +273,24 @@ esp_err_t mdns_hostname_set(const char *hostname);
  *     - ESP_ERR_NO_MEM when the callback cannot be registered
  */
 esp_err_t mdns_register_hostname_changed_callback(mdns_hostname_changed_cb_t cb, void *arg);
+
+/**
+ * @brief Register a callback notified when conflict resolution renames a service instance
+ *
+ * Multiple callbacks can be registered. Registering the same callback and
+ * context more than once has no effect. Callbacks cannot be unregistered and
+ * remain registered until mdns_free() is called.
+ *
+ * @param cb   Callback to invoke when a service instance is renamed.
+ * @param arg  User context passed to @p cb.
+ *
+ * @return
+ *     - ESP_OK on success
+ *     - ESP_ERR_INVALID_STATE when mDNS is not initialized
+ *     - ESP_ERR_INVALID_ARG when @p cb is NULL
+ *     - ESP_ERR_NO_MEM when the callback cannot be registered
+ */
+esp_err_t mdns_register_instance_renamed_callback(mdns_instance_renamed_cb_t cb, void *arg);
 
 /**
  * @brief Get the hostname for mDNS server
