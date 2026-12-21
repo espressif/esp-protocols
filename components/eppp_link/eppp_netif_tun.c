@@ -69,11 +69,13 @@ static err_t tun_output(struct netif *netif, struct pbuf *p)
     }
 }
 
+#if LWIP_IPV4
 static err_t tun_output_v4(struct netif *netif, struct pbuf *p, const ip4_addr_t *ipaddr)
 {
     LWIP_UNUSED_ARG(ipaddr);
     return tun_output(netif, p);
 }
+#endif // LWIP_IPV4
 #if LWIP_IPV6
 static err_t tun_output_v6(struct netif *netif, struct pbuf *p, const ip6_addr_t *ipaddr)
 {
@@ -107,6 +109,7 @@ static const struct esp_netif_netstack_config s_config_tun = {
 
 const esp_netif_netstack_config_t *g_eppp_netif_config_tun = &s_config_tun;
 
+#if LWIP_IPV4
 static void cmd_ping_on_ping_success(esp_ping_handle_t hdl, void *args)
 {
     uint8_t ttl;
@@ -205,3 +208,13 @@ err:
     ESP_LOGE(TAG, "Failed to start connection check");
     return ret;
 }
+#else // LWIP_IPV4
+// The connection check pings the IPv4 gateway and posts the IP event through
+// esp_netif_set_ip_info(), which only exists with IPv4.
+esp_err_t eppp_check_connection(esp_netif_t *netif)
+{
+    (void)netif;
+    ESP_LOGW(TAG, "Connection check needs IPv4 (CONFIG_LWIP_IPV4)");
+    return ESP_ERR_NOT_SUPPORTED;
+}
+#endif // LWIP_IPV4
