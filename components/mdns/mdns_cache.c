@@ -21,6 +21,7 @@
 #define MDNS_CACHE_REQUERY_MIN_TTL_PERCENTAGE 80
 #define MDNS_CACHE_REQUERY_TTL_STEP_PERCENTAGE 5
 #define MDNS_CACHE_REQUERY_MIN_INTERVAL_US (1LL * MDNS_US_PER_SEC)
+#define MDNS_CACHE_MAX_TTL_SEC MDNS_ANSWER_PTR_TTL // RFC 6762 §10 recommended TTL for shared records
 
 static const char *TAG = "mdns_cache";
 
@@ -29,6 +30,23 @@ static mdns_cache_expiry_t *s_expiry;
 static bool s_sync_pending;
 
 static bool cache_record_has_consumer(const mdns_cache_expiry_t *node);
+
+static uint32_t cache_clamp_ttl(uint32_t ttl)
+{
+    return ttl > MDNS_CACHE_MAX_TTL_SEC ? MDNS_CACHE_MAX_TTL_SEC : ttl;
+}
+
+static bool cache_records_at_limit(void)
+{
+    size_t n = 0;
+
+    for (mdns_cache_expiry_t *it = s_expiry; it; it = it->next) {
+        if (++n >= CONFIG_MDNS_CACHE_MAX_RECORDS) {
+            return true;
+        }
+    }
+    return false;
+}
 
 static uint32_t expiry_get_ttl(const mdns_cache_expiry_t *node)
 {
@@ -140,6 +158,10 @@ static void expiry_plan_next_action(mdns_cache_expiry_t *node, mdns_cache_refres
 static bool expiry_new(mdns_cache_record_type_t type, mdns_cache_entry_t *entry,
                        mdns_service_cache_t *service, mdns_cache_addr_t *addr, mdns_cache_subtype_t *subtype)
 {
+    if (cache_records_at_limit()) {
+        return false;
+    }
+
     mdns_cache_expiry_t *node = mdns_mem_calloc(1, sizeof(mdns_cache_expiry_t));
     if (!node) {
         HOOK_MALLOC_FAILED;
@@ -643,7 +665,7 @@ static mdns_cache_update_result_t service_cache_update_subtype(mdns_cache_entry_
         return MDNS_CACHE_ERROR;
     }
 
-    subtype_entry->ttl = ttl;
+    subtype_entry->ttl = cache_clamp_ttl(ttl);
     if (!expiry_new(MDNS_CACHE_RECORD_SUBTYPE, entry, service_entry, NULL, subtype_entry)) {
         mdns_mem_free(subtype_entry->subtype);
         mdns_mem_free(subtype_entry);
@@ -780,6 +802,8 @@ mdns_cache_update_result_t mdns_priv_cache_update_ptr(const esp_netif_t *esp_net
         return MDNS_CACHE_UPDATED;
     }
 
+    ttl = cache_clamp_ttl(ttl);
+
     if (!service_entry) {
         // Uncached PTR records will all be stored in hostname == NULL entry temporarily
         owner_entry = cache_get_or_add_entry(NULL, esp_netif, ip_protocol);
@@ -871,6 +895,8 @@ mdns_cache_update_result_t mdns_priv_cache_update_srv(const esp_netif_t *esp_net
         expiry_schedule(MDNS_CACHE_RECORD_SRV, owner_entry, service_entry, NULL, NULL);
         return MDNS_CACHE_UPDATED;
     }
+
+    ttl = cache_clamp_ttl(ttl);
 
     if (owner_entry && mdns_utils_str_case_equal(owner_entry->hostname, hostname)) {
         host_entry = owner_entry;
@@ -1018,6 +1044,8 @@ mdns_cache_update_result_t mdns_priv_cache_update_txt(const esp_netif_t *esp_net
         return MDNS_CACHE_UPDATED;
     }
 
+    ttl = cache_clamp_ttl(ttl);
+
     if (!service_entry) {
         owner_entry = cache_get_or_add_entry(NULL, esp_netif, ip_protocol);
         if (!owner_entry) {
@@ -1100,6 +1128,8 @@ static mdns_cache_update_result_t cache_update_addr(const esp_netif_t *esp_netif
 
         return MDNS_CACHE_NO_CHANGE;
     }
+
+    ttl = cache_clamp_ttl(ttl);
 
     entry = create_if_absent ? cache_get_or_add_entry(hostname, esp_netif, ip_protocol)
             : cache_find_entry(hostname, esp_netif, ip_protocol);

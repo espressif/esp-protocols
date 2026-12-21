@@ -6,6 +6,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
@@ -982,6 +983,42 @@ static void test_cache_subtype_add_repeat_update_remove(void)
     assert_memory(baseline);
 }
 
+static void test_cache_clamps_oversized_ttl(void)
+{
+    size_t baseline = mdns_mem_get_allocation_counts();
+
+    TEST_ASSERT_EQUAL(MDNS_CACHE_ADDED, mdns_priv_cache_update_ptr(test_netif_a(), MDNS_IP_PROTOCOL_V4,
+                                                                   INSTANCE, SERVICE, PROTO, NULL, UINT32_MAX));
+    mdns_priv_cache_process_sync();
+    TEST_ASSERT_EQUAL_UINT32(MDNS_ANSWER_PTR_TTL, s_observer.ptr_ttl);
+
+    TEST_ASSERT_EQUAL(MDNS_CACHE_UPDATED, mdns_priv_cache_update_ptr(test_netif_a(), MDNS_IP_PROTOCOL_V4,
+                                                                     INSTANCE, SERVICE, PROTO, NULL, 0));
+    mdns_priv_cache_remove_expired_records(esp_timer_get_time());
+    mdns_priv_cache_process_sync();
+    assert_memory(baseline);
+}
+
+static void test_cache_drops_records_when_full(void)
+{
+    size_t baseline = mdns_mem_get_allocation_counts();
+    char instance[16];
+
+    for (int i = 0; i < CONFIG_MDNS_CACHE_MAX_RECORDS; i++) {
+        snprintf(instance, sizeof(instance), "inst%d", i);
+        TEST_ASSERT_EQUAL(MDNS_CACHE_ADDED, mdns_priv_cache_update_ptr(test_netif_a(), MDNS_IP_PROTOCOL_V4,
+                                                                       instance, SERVICE, PROTO, NULL, PTR_TTL));
+    }
+
+    TEST_ASSERT_EQUAL(MDNS_CACHE_ERROR, mdns_priv_cache_update_ptr(test_netif_a(), MDNS_IP_PROTOCOL_V4,
+                                                                   "overflow", SERVICE, PROTO, NULL, PTR_TTL));
+    TEST_ASSERT_EQUAL(MDNS_CACHE_UPDATED, mdns_priv_cache_update_ptr(test_netif_a(), MDNS_IP_PROTOCOL_V4,
+                                                                     "inst0", SERVICE, PROTO, NULL, PTR_TTL + 10));
+
+    mdns_priv_cache_clear();
+    assert_memory(baseline);
+}
+
 void run_unity_tests(void)
 {
     UNITY_BEGIN();
@@ -993,5 +1030,7 @@ void run_unity_tests(void)
     RUN_TEST(test_cache_service_record_goodbyes);
     RUN_TEST(test_cache_expiry_extend_and_notify);
     RUN_TEST(test_cache_subtype_add_repeat_update_remove);
+    RUN_TEST(test_cache_clamps_oversized_ttl);
+    RUN_TEST(test_cache_drops_records_when_full);
     UNITY_END();
 }
