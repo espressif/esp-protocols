@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.7](https://github.com/espressif/esp-protocols/commits/eppp-v1.1.7)
+
+### Bug Fixes
+
+- Build the TUN netif without IPv4 (CONFIG_LWIP_IPV4=n) ([c995eee5](https://github.com/espressif/esp-protocols/commit/c995eee5))
+- Fix CI warning app partition is nearly full ([de1236c8](https://github.com/espressif/esp-protocols/commit/de1236c8))
+- Use modern eth-transmit function on new IDF ([d5f9dd04](https://github.com/espressif/esp-protocols/commit/d5f9dd04))
+
 ## [1.1.6](https://github.com/espressif/esp-protocols/commits/eppp-v1.1.6)
 
 ### Updated
