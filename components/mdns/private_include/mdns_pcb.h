@@ -20,7 +20,8 @@ void mdns_priv_pcb_disable(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol);
 
 /**
  * @brief Disable the PCBs of both protocols for the selected interface, then clear its netif
- * @note Called from mdns_unregister_netif(), while the caller still owns the netif
+ * @note Called from mdns_unregister_netif(), while the caller still owns the netif, and from
+ *       mdns_register_netif() on a slot without a netif
  */
 void mdns_priv_pcb_unregister(mdns_if_t tcpip_if);
 

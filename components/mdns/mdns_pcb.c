@@ -106,13 +106,11 @@ bool mdns_priv_pcb_check_for_duplicates(mdns_if_t tcpip_if)
     return false;
 }
 
-static esp_err_t deinit_pcb(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_proto)
+/**
+ * @brief  Free the probe state of a PCB and set the PCB to off
+ */
+static void reset_pcb(mdns_pcb_t *pcb)
 {
-    esp_err_t err = mdns_priv_if_deinit(tcpip_if, ip_proto);
-    mdns_pcb_t *pcb = &s_pcbs[tcpip_if][ip_proto];
-    if (pcb == NULL || err != ESP_OK) {
-        return err;
-    }
     mdns_mem_free(pcb->probe_services);
     pcb->state = PCB_OFF;
     pcb->probe_ip = false;
@@ -120,6 +118,16 @@ static esp_err_t deinit_pcb(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_proto)
     pcb->probe_services_len = 0;
     pcb->probe_running = false;
     pcb->failed_probes = 0;
+}
+
+static esp_err_t deinit_pcb(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_proto)
+{
+    esp_err_t err = mdns_priv_if_deinit(tcpip_if, ip_proto);
+    mdns_pcb_t *pcb = &s_pcbs[tcpip_if][ip_proto];
+    if (pcb == NULL || err != ESP_OK) {
+        return err;
+    }
+    reset_pcb(pcb);
     return ESP_OK;
 }
 
@@ -163,7 +171,9 @@ static void disable_pcb(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
             mdns_priv_pcb_enable(other_if, ip_protocol);
         }
     }
-    s_pcbs[tcpip_if][ip_protocol].state = PCB_OFF;
+    // The networking layer can stop an interface by itself, so the probe state can exist even if the
+    // interface is not ready
+    reset_pcb(&s_pcbs[tcpip_if][ip_protocol]);
 }
 
 /**
@@ -176,12 +186,12 @@ void mdns_priv_pcb_disable(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 }
 
 /**
- * @brief  Disable both PCBs of an unregistered interface and clear its netif
+ * @brief  Disable both PCBs of an interface and clear its netif
  */
 void mdns_priv_pcb_unregister(mdns_if_t tcpip_if)
 {
-    // The caller still owns the netif, so the interface leaves the multicast groups through it
-    // before the slot is cleared.
+    // If the slot has a netif, the caller still owns it, so the interface leaves the multicast groups
+    // through it before the slot is cleared.
     disable_pcb(tcpip_if, MDNS_IP_PROTOCOL_V6);
     disable_pcb(tcpip_if, MDNS_IP_PROTOCOL_V4);
     mdns_priv_netif_disable(tcpip_if);
