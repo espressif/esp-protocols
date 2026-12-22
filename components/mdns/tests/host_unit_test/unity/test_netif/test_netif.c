@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp_netif_test.h"
 #include "esp_netif_types.h"
 #include "mdns.h"
 #include "mdns_mem_caps.h"
@@ -61,10 +62,13 @@ void mdns_test_tear_down(void)
     mdns_unregister_netif(test_netif_a());
     mdns_unregister_netif(test_netif_b());
     mdns_test_networking_track_ready(false);
+    mdns_test_set_ifkey_netif(NULL);
 }
 
 void setup_cmock(void)
 {
+    // The predefined interface has no netif unless a test sets one
+    mdns_test_set_ifkey_netif(NULL);
 }
 
 static void test_netif_init_clears_duplicate_interfaces(void)
@@ -311,6 +315,82 @@ static void test_pcb_cycles_do_not_leak_memory(void)
     assert_balanced(slot, MDNS_IP_PROTOCOL_V6, false);
 }
 
+// ----------------- Predefined interface tests -----------------
+
+static void test_predefined_netif_is_not_used_after_it_is_destroyed(void)
+{
+    mdns_test_networking_track_ready(true);
+    mdns_test_set_ifkey_netif(test_netif_a());
+    mdns_if_t slot = mdns_priv_get_if_from_netif(test_netif_a());
+    TEST_ASSERT_LESS_THAN(MDNS_MAX_INTERFACES, slot);
+    mdns_priv_pcb_enable(slot, MDNS_IP_PROTOCOL_V4);
+    mdns_priv_pcb_enable(slot, MDNS_IP_PROTOCOL_V6);
+
+    // The interface leaves the multicast groups through the netif
+    mdns_priv_pcb_disable(slot, MDNS_IP_PROTOCOL_V4);
+    mdns_priv_pcb_disable(slot, MDNS_IP_PROTOCOL_V6);
+    TEST_ASSERT_EQUAL_PTR(test_netif_a(), mdns_test_networking_deinit_netif(slot, MDNS_IP_PROTOCOL_V4));
+    TEST_ASSERT_EQUAL_PTR(test_netif_a(), mdns_test_networking_deinit_netif(slot, MDNS_IP_PROTOCOL_V6));
+
+    // The application destroys the netif
+    mdns_test_set_ifkey_netif(NULL);
+    TEST_ASSERT_NULL(mdns_priv_get_esp_netif(slot));
+
+    // The application creates a new netif with the same key
+    mdns_test_set_ifkey_netif(test_netif_b());
+    TEST_ASSERT_EQUAL_PTR(test_netif_b(), mdns_priv_get_esp_netif(slot));
+    TEST_ASSERT_EQUAL(slot, mdns_priv_get_if_from_netif(test_netif_b()));
+    TEST_ASSERT_EQUAL(MDNS_MAX_INTERFACES, mdns_priv_get_if_from_netif(test_netif_a()));
+}
+
+static void test_predefined_netif_never_enabled_is_not_used_after_it_is_destroyed(void)
+{
+    // The first lookup finds the netif, as in mdns_init()
+    mdns_test_set_ifkey_netif(test_netif_a());
+    mdns_if_t slot = mdns_priv_get_if_from_netif(test_netif_a());
+    TEST_ASSERT_LESS_THAN(MDNS_MAX_INTERFACES, slot);
+
+    mdns_test_set_ifkey_netif(NULL);
+    TEST_ASSERT_NULL(mdns_priv_get_esp_netif(slot));
+}
+
+static void test_only_predefined_netif_is_reported_as_destroyed(void)
+{
+    mdns_test_networking_track_ready(true);
+    mdns_test_set_ifkey_netif(test_netif_a());
+    mdns_if_t predefined = mdns_priv_get_if_from_netif(test_netif_a());
+    TEST_ASSERT_LESS_THAN(MDNS_MAX_INTERFACES, predefined);
+    TEST_ASSERT_FALSE(mdns_priv_netif_is_destroyed(predefined));
+    mdns_test_set_ifkey_netif(NULL);
+    TEST_ASSERT_TRUE(mdns_priv_netif_is_destroyed(predefined));
+
+    // Disabling one protocol of a registered netif clears its slot, but the other protocol still runs,
+    // so its packets must not be dropped
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_netif(test_netif_b()));
+    mdns_if_t registered = find_netif_slot(test_netif_b());
+    mdns_priv_pcb_enable(registered, MDNS_IP_PROTOCOL_V4);
+    mdns_priv_pcb_enable(registered, MDNS_IP_PROTOCOL_V6);
+    mdns_priv_pcb_disable(registered, MDNS_IP_PROTOCOL_V4);
+    TEST_ASSERT_TRUE(mdns_priv_if_ready(registered, MDNS_IP_PROTOCOL_V6));
+    TEST_ASSERT_FALSE(mdns_priv_netif_is_destroyed(registered));
+}
+
+static void test_register_rejects_predefined_netif(void)
+{
+    mdns_test_networking_track_ready(true);
+    mdns_test_set_ifkey_netif(test_netif_a());
+    mdns_if_t slot = mdns_priv_get_if_from_netif(test_netif_a());
+    TEST_ASSERT_LESS_THAN(MDNS_MAX_INTERFACES, slot);
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, mdns_register_netif(test_netif_a()));
+    // Disabling the interface does not change that
+    mdns_priv_pcb_disable(slot, MDNS_IP_PROTOCOL_V4);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, mdns_register_netif(test_netif_a()));
+    // It was not registered, so there is nothing to unregister
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, mdns_unregister_netif(test_netif_a()));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, mdns_register_netif(NULL));
+}
+
 void run_unity_tests(void)
 {
     UNITY_BEGIN();
@@ -325,5 +405,9 @@ void run_unity_tests(void)
     RUN_TEST(test_pcb_deinit_leaves_every_enabled_interface);
     RUN_TEST(test_pcb_netif_deinit_disables_all_interfaces);
     RUN_TEST(test_pcb_cycles_do_not_leak_memory);
+    RUN_TEST(test_predefined_netif_is_not_used_after_it_is_destroyed);
+    RUN_TEST(test_predefined_netif_never_enabled_is_not_used_after_it_is_destroyed);
+    RUN_TEST(test_only_predefined_netif_is_reported_as_destroyed);
+    RUN_TEST(test_register_rejects_predefined_netif);
     UNITY_END();
 }

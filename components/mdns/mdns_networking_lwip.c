@@ -216,8 +216,11 @@ static void receive(void *arg, struct udp_pcb *upcb, struct pbuf *pb, const ip_a
         struct netif *netif = NULL;
         bool found = false;
         for (i = 0; i < MDNS_MAX_INTERFACES; i++) {
+            if (!s_interfaces[i].proto) {
+                continue;
+            }
             netif = esp_netif_get_netif_impl(mdns_priv_get_esp_netif(i));
-            if (s_interfaces[i].proto && netif && netif == ip_current_input_netif()) {
+            if (netif && netif == ip_current_input_netif()) {
 #if LWIP_IPV4
                 if (packet->src.type == IPADDR_TYPE_V4) {
                     if ((packet->src.u_addr.ip4.addr & ip_2_ip4(&netif->netmask)->addr) != (ip_2_ip4(&netif->ip_addr)->addr & ip_2_ip4(&netif->netmask)->addr)) {

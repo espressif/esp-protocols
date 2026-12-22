@@ -47,7 +47,7 @@ typedef struct mdns_interfaces mdns_interfaces_t;
 
 struct mdns_interfaces {
     const bool predefined;
-    esp_netif_t *netif;
+    esp_netif_t *netif; // registered netif, always NULL for a predefined interface
     const mdns_predef_if_t predef_if;
     mdns_if_t duplicate;
 };
@@ -120,18 +120,25 @@ static inline esp_netif_t *netif_from_preset(mdns_predef_if_t predef_if)
 esp_netif_t *mdns_priv_get_esp_netif(mdns_if_t tcpip_if)
 {
     if (tcpip_if < MDNS_MAX_INTERFACES) {
-        if (s_esp_netifs[tcpip_if].netif == NULL && s_esp_netifs[tcpip_if].predefined) {
-            // If the local copy is NULL and this netif is predefined -> we can find it in the global netif list
-            s_esp_netifs[tcpip_if].netif = netif_from_preset(s_esp_netifs[tcpip_if].predef_if);
-            // failing to find it means that the netif is *not* available -> return NULL
+        if (s_esp_netifs[tcpip_if].predefined) {
+            // Find a predefined netif in the global netif list each time, and do not keep the pointer: mDNS gets
+            // no event when the application destroys the netif.
+            // Failing to find it means that the netif is *not* available -> return NULL
+            return netif_from_preset(s_esp_netifs[tcpip_if].predef_if);
         }
         return s_esp_netifs[tcpip_if].netif;
     }
     return NULL;
 }
 
+bool mdns_priv_netif_is_destroyed(mdns_if_t tcpip_if)
+{
+    // A registered interface can have no netif while one of its protocols still runs
+    return tcpip_if < MDNS_MAX_INTERFACES && s_esp_netifs[tcpip_if].predefined && !mdns_priv_get_esp_netif(tcpip_if);
+}
+
 /*
- * @brief Clean internal mdns interface's pointer
+ * @brief Clean internal mdns interface's pointer (no effect on a predefined interface)
  */
 void mdns_priv_netif_disable(mdns_if_t tcpip_if)
 {
@@ -147,12 +154,7 @@ mdns_if_t mdns_priv_get_if_from_netif(const esp_netif_t *esp_netif)
     }
 
     for (int i = 0; i < MDNS_MAX_INTERFACES; ++i) {
-        // The predefined netifs in the static array are NULL when firstly calling this function
-        // if IPv4 is disabled. Set these netifs here.
-        if (s_esp_netifs[i].netif == NULL && s_esp_netifs[i].predefined) {
-            s_esp_netifs[i].netif = netif_from_preset(s_esp_netifs[i].predef_if);
-        }
-        if (esp_netif == s_esp_netifs[i].netif) {
+        if (esp_netif == mdns_priv_get_esp_netif(i)) {
             return i;
         }
     }
@@ -352,7 +354,7 @@ void mdns_priv_netif_unregister_predefined_handlers(void)
 esp_err_t mdns_priv_netif_init(void)
 {
     esp_err_t err = ESP_OK;
-    // zero-out local copy of netifs to initiate a fresh search by interface key whenever a netif ptr is needed
+    // remove the netifs that were registered before the last deinit
     // and clear the duplicate interfaces, which the static initializer sets only for predefined netifs
     for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; ++i) {
         s_esp_netifs[i].netif = NULL;
@@ -432,11 +434,9 @@ esp_err_t mdns_register_netif(esp_netif_t *esp_netif)
 
     esp_err_t err = ESP_ERR_NO_MEM;
     mdns_priv_service_lock();
-    for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; ++i) {
-        if (s_esp_netifs[i].netif == esp_netif) {
-            mdns_priv_service_unlock();
-            return ESP_ERR_INVALID_STATE;
-        }
+    if (!esp_netif || mdns_priv_get_if_from_netif(esp_netif) < MDNS_MAX_INTERFACES) {
+        mdns_priv_service_unlock();
+        return ESP_ERR_INVALID_STATE;
     }
 
     for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; ++i) {

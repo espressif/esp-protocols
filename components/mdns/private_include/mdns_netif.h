@@ -37,6 +37,8 @@ void mdns_priv_netif_unregister_predefined_handlers(void);
 /**
  * @brief Clean the internal netif for the particular interface
  *
+ * Has no effect on a predefined interface, because its netif is not kept.
+ *
  * @note Called from mdns_responder on disabling pcbs
  */
 void mdns_priv_netif_disable(mdns_if_t tcpip_if);
@@ -53,7 +55,8 @@ mdns_if_t mdns_priv_netif_get_other_interface(mdns_if_t tcpip_if);
  *
  * The supplied ordinal number could
  * - point to a predef netif -> "STA", "AP", "ETH"
- *      - if no entry in the list (NULL) -> check if the system added this netif
+ *      - find it in the system by its key each time, because the application can destroy it
+ *      - do not keep the pointer. Only in the lwIP context can the netif not be destroyed while it is used
  * - point to a custom netif -> just return the entry in the list
  *      - users is responsible for the lifetime of this netif (to be valid between mdns-init -> deinit)
  *
@@ -61,6 +64,16 @@ mdns_if_t mdns_priv_netif_get_other_interface(mdns_if_t tcpip_if);
  * @return Pointer ot the esp_netif object if the interface is available, NULL otherwise
  */
 esp_netif_t *mdns_priv_get_esp_netif(mdns_if_t tcpip_if);
+
+/**
+ * @brief Checks if a predefined interface has no netif, because the application destroyed it
+ *
+ * @note Called from the service task before it parses a received packet
+ *
+ * @param tcpip_if Ordinal number of the interface
+ * @return true if the interface is predefined and the system has no netif for it, false otherwise
+ */
+bool mdns_priv_netif_is_destroyed(mdns_if_t tcpip_if);
 
 /**
  * @brief Converts an esp_netif pointer to the internal mDNS interface index.

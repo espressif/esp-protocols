@@ -3,8 +3,11 @@
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
+#include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_test.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "mdns_test_clock.h"
 
@@ -38,9 +41,35 @@ uint32_t esp_get_free_heap_size(void)
     return 0;
 }
 
+ESP_EVENT_DEFINE_BASE(IP_EVENT);
+ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
+
+esp_err_t esp_event_handler_register(esp_event_base_t event_base, int32_t event_id, esp_event_handler_t event_handler, void *event_handler_arg)
+{
+    return ESP_OK;
+}
+
+esp_err_t esp_event_handler_unregister(esp_event_base_t event_base, int32_t event_id, esp_event_handler_t event_handler)
+{
+    return ESP_OK;
+}
+
+static esp_netif_t *s_ifkey_netif = (esp_netif_t *)1;
+
+void mdns_test_set_ifkey_netif(esp_netif_t *esp_netif)
+{
+    s_ifkey_netif = esp_netif;
+}
+
 esp_netif_t *esp_netif_get_handle_from_ifkey(const char *if_key)
 {
-    return (esp_netif_t*)1;
+    return s_ifkey_netif;
+}
+
+esp_err_t esp_netif_dhcpc_get_status(esp_netif_t *esp_netif, esp_netif_dhcp_status_t *status)
+{
+    *status = ESP_NETIF_DHCP_STARTED;
+    return ESP_OK;
 }
 
 esp_err_t esp_netif_get_ip_info(esp_netif_t *esp_netif, esp_netif_ip_info_t *ip_info)

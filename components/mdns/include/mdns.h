@@ -1099,7 +1099,8 @@ esp_err_t mdns_query_aaaa(const char *host_name, uint32_t timeout, esp_ip6_addr_
  * @param   esp_netif Pointer to esp-netif interface
  * @return
  *     - ESP_OK success
- *     - ESP_ERR_INVALID_STATE  mDNS is not running or this netif is already registered
+ *     - ESP_ERR_INVALID_STATE  mDNS is not running, this netif is already registered, or it is one of the
+ *                              preconfigured interfaces, which need no registration
  *     - ESP_ERR_NO_MEM         not enough memory for this in interface in the netif list (see CONFIG_MDNS_MAX_INTERFACES)
  */
 esp_err_t mdns_register_netif(esp_netif_t *esp_netif);
