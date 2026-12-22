@@ -47,6 +47,91 @@ static void test_hostname_changed_callback(void)
     TEST_ASSERT_EQUAL_STRING("renamed-hostname-again", context.hostname);
 }
 
+typedef struct {
+    size_t count;
+    char service_type[MDNS_NAME_BUF_LEN];
+    char proto[MDNS_NAME_BUF_LEN];
+    bool hostname_is_null;
+    char old_instance[MDNS_NAME_BUF_LEN];
+    char new_instance[MDNS_NAME_BUF_LEN];
+    bool service_has_new_instance;
+} instance_renamed_callback_context_t;
+
+static void instance_renamed_callback(const char *service_type, const char *proto, const char *hostname,
+                                      const char *old_instance, const char *new_instance, void *arg)
+{
+    instance_renamed_callback_context_t *context = arg;
+
+    ++context->count;
+    strncpy(context->service_type, service_type, sizeof(context->service_type));
+    context->service_type[sizeof(context->service_type) - 1] = '\0';
+    strncpy(context->proto, proto, sizeof(context->proto));
+    context->proto[sizeof(context->proto) - 1] = '\0';
+    context->hostname_is_null = hostname == NULL;
+    strncpy(context->old_instance, old_instance, sizeof(context->old_instance));
+    context->old_instance[sizeof(context->old_instance) - 1] = '\0';
+    strncpy(context->new_instance, new_instance, sizeof(context->new_instance));
+    context->new_instance[sizeof(context->new_instance) - 1] = '\0';
+    context->service_has_new_instance =
+        mdns_utils_get_service_item_instance(new_instance, service_type, proto, NULL) != NULL;
+}
+
+// Sends an authoritative SRV answer for the instance that wins the conflict with our record
+static void send_conflicting_srv_answer(const char *instance)
+{
+    char name[MDNS_NAME_BUF_LEN * 2];
+    snprintf(name, sizeof(name), "%s._rename._tcp.local", instance);
+
+    // Priority 0, weight 0, port 80, and a target host longer than ours, so that the other host wins
+    uint8_t srv_data[MDNS_NAME_BUF_LEN + 6] = { 0x00, 0x00, 0x00, 0x00, 0x00, 80 };
+    size_t srv_data_len = 6 + encode_dns_name(srv_data + 6, "a-much-longer-hostname-that-wins-the-conflict.local");
+
+    mdns_test_answer_t answers[] = {
+        { name, MDNS_TYPE_SRV, 1, 120, srv_data_len, srv_data }
+    };
+
+    size_t packet_len;
+    uint8_t *packet = create_mdns_test_packet(NULL, 0, answers, 1, NULL, 0, &packet_len);
+    TEST_ASSERT_NOT_NULL(packet);
+
+    // Our service is probing, so that losing the conflict renames it
+    mdns_priv_pcb_is_probing_ExpectAnyArgsAndReturn(true);
+    mdns_priv_pcb_set_probe_failed_ExpectAnyArgs();
+    // Authoritative answers are only accepted from the mDNS port
+    send_packet(true, false, packet, packet_len);
+    free(packet);
+}
+
+static void test_instance_renamed_callback(void)
+{
+    static instance_renamed_callback_context_t context;
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_instance_renamed_callback(instance_renamed_callback, &context));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_instance_renamed_callback(instance_renamed_callback, &context));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add("rename", "_rename", "_tcp", 80, NULL, 0));
+
+    send_conflicting_srv_answer("rename");
+    TEST_ASSERT_EQUAL_UINT(1, context.count);
+    TEST_ASSERT_EQUAL_STRING("_rename", context.service_type);
+    TEST_ASSERT_EQUAL_STRING("_tcp", context.proto);
+    TEST_ASSERT_TRUE(context.hostname_is_null);
+    TEST_ASSERT_EQUAL_STRING("rename", context.old_instance);
+    TEST_ASSERT_EQUAL_STRING("rename-2", context.new_instance);
+    TEST_ASSERT_TRUE(context.service_has_new_instance);
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_port_set_for_host(context.new_instance, "_rename", "_tcp", NULL, 8080));
+
+    send_conflicting_srv_answer("rename-2");
+    TEST_ASSERT_EQUAL_UINT(2, context.count);
+    TEST_ASSERT_EQUAL_STRING("rename-2", context.old_instance);
+    TEST_ASSERT_EQUAL_STRING("rename-3", context.new_instance);
+
+    // Renames by the application are not reported
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_instance_name_set_for_host("rename-3", "_rename", "_tcp", NULL, "renamed"));
+    TEST_ASSERT_EQUAL_UINT(2, context.count);
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove_for_host("renamed", "_rename", "_tcp", NULL));
+}
+
 static void test_mdns_hostname_queries(void)
 {
     // Define the queries for test4.local and test.local
@@ -353,6 +438,8 @@ void run_unity_tests(void)
     RUN_TEST(test_mdns_hostname_queries);
 
     RUN_TEST(test_hostname_changed_callback);
+
+    RUN_TEST(test_instance_renamed_callback);
 
     // Run test with answers
     RUN_TEST(test_mdns_with_answers);
