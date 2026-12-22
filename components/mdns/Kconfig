@@ -196,7 +196,19 @@ menu "mDNS"
             Further records are dropped, which limits cache growth when the
             LAN is flooded with responses. Existing records can still be
             updated. Note that this limits the number of records, not their
-            size, so it is not a strict bound on the heap used by the cache.
+            size. See MDNS_CACHE_MAX_TXT_BYTES for limiting the TXT data.
+
+    config MDNS_CACHE_MAX_TXT_BYTES
+        int "Max heap used by cached TXT data (bytes)"
+        depends on MDNS_ENABLE_BROWSE
+        range 1024 1048576
+        default 32768
+        help
+            Maximum heap used by the items of all TXT records in the browse
+            cache, including an estimated allocation overhead. A TXT record
+            made of many short items takes many times more heap than its size
+            in the packet. New or updated TXT data that would exceed the limit
+            are dropped, and the previously cached data are kept until they expire.
 
     config MDNS_RESPOND_REVERSE_QUERIES
         bool "Enable responding to IPv4 reverse queries"

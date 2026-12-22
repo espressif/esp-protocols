@@ -1019,6 +1019,64 @@ static void test_cache_drops_records_when_full(void)
     assert_memory(baseline);
 }
 
+static mdns_txt_linked_item_t *make_txt_items(size_t count)
+{
+    const mdns_txt_linked_item_t item = { .key = "a" };
+    mdns_txt_linked_item_t *head = NULL;
+
+    for (size_t i = 0; i < count; i++) {
+        mdns_txt_linked_item_t *txt = clone_txt(&item);
+        txt->next = head;
+        head = txt;
+    }
+    return head;
+}
+
+static mdns_cache_update_result_t update_txt_items(const char *instance, size_t count, uint32_t ttl)
+{
+    return mdns_priv_cache_update_txt(test_netif_a(), MDNS_IP_PROTOCOL_V4, instance, SERVICE, PROTO,
+                                      make_txt_items(count), ttl);
+}
+
+static void test_cache_limits_txt_heap(void)
+{
+    size_t baseline = mdns_mem_get_allocation_counts();
+    const size_t items = 100;
+    char instance[16];
+    int added = 0;
+
+    TEST_ASSERT_EQUAL(MDNS_CACHE_ADDED, update_txt_items("small", 1, TXT_TTL));
+
+    // Many short items must hit the TXT limit well before the record limit
+    for (; added < CONFIG_MDNS_CACHE_MAX_RECORDS; added++) {
+        snprintf(instance, sizeof(instance), "inst%d", added);
+        size_t before = mdns_mem_get_allocation_counts();
+        mdns_cache_update_result_t result = update_txt_items(instance, items, TXT_TTL);
+        if (result == MDNS_CACHE_ERROR) {
+            // Dropped TXT leaves nothing behind
+            assert_memory(before);
+            break;
+        }
+        TEST_ASSERT_EQUAL(MDNS_CACHE_ADDED, result);
+    }
+    TEST_ASSERT_GREATER_THAN(0, added);
+    TEST_ASSERT_LESS_OR_EQUAL(CONFIG_MDNS_CACHE_MAX_TXT_BYTES / (items * sizeof(mdns_txt_linked_item_t)), added);
+
+    // Growing an existing record is limited as well and keeps the cached data
+    size_t full = mdns_mem_get_allocation_counts();
+    TEST_ASSERT_EQUAL(MDNS_CACHE_ERROR, update_txt_items("small", items, TXT_TTL));
+    assert_memory(full);
+    TEST_ASSERT_EQUAL(MDNS_CACHE_NO_CHANGE, update_txt_items("small", 1, TXT_TTL));
+
+    // Existing records can still be refreshed, and shrinking one makes space for others
+    TEST_ASSERT_EQUAL(MDNS_CACHE_UPDATED, update_txt_items("inst0", items, TXT_TTL + 10));
+    TEST_ASSERT_EQUAL(MDNS_CACHE_UPDATED, update_txt_items("inst0", 1, TXT_TTL));
+    TEST_ASSERT_EQUAL(MDNS_CACHE_UPDATED, update_txt_items("small", items - 1, TXT_TTL));
+
+    mdns_priv_cache_clear();
+    assert_memory(baseline);
+}
+
 void run_unity_tests(void)
 {
     UNITY_BEGIN();
@@ -1032,5 +1090,6 @@ void run_unity_tests(void)
     RUN_TEST(test_cache_subtype_add_repeat_update_remove);
     RUN_TEST(test_cache_clamps_oversized_ttl);
     RUN_TEST(test_cache_drops_records_when_full);
+    RUN_TEST(test_cache_limits_txt_heap);
     UNITY_END();
 }

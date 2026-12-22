@@ -23,6 +23,8 @@
 #define MDNS_CACHE_REQUERY_MIN_INTERVAL_US (1LL * MDNS_US_PER_SEC)
 #define MDNS_CACHE_MAX_TTL_SEC MDNS_ANSWER_PTR_TTL // RFC 6762 §10 recommended TTL for shared records
 
+#define MDNS_CACHE_ALLOC_OVERHEAD 8 // Estimated heap overhead (header and alignment) per allocation
+
 static const char *TAG = "mdns_cache";
 
 static mdns_cache_entry_t *s_cache;
@@ -1001,6 +1003,42 @@ static bool txt_list_equal(const mdns_txt_linked_item_t *a, const mdns_txt_linke
     return true;
 }
 
+/**
+ * @brief Estimate heap used by a TXT list, stop counting once `limit` is exceeded.
+ */
+static size_t txt_list_heap_size(const mdns_txt_linked_item_t *txt_list, size_t limit)
+{
+    size_t size = 0;
+    for (const mdns_txt_linked_item_t *it = txt_list; it && size <= limit; it = it->next) {
+        size += sizeof(*it) + MDNS_CACHE_ALLOC_OVERHEAD;
+        if (it->key) {
+            size += strlen(it->key) + 1 + MDNS_CACHE_ALLOC_OVERHEAD;
+        }
+        if (it->value) {
+            size += it->value_len + 1 + MDNS_CACHE_ALLOC_OVERHEAD;
+        }
+    }
+    return size;
+}
+
+/**
+ * @brief Check if `new_txt` fits in the cache TXT limit, when it replaces the TXT of `replaced` (NULL for a new service).
+ */
+static bool cache_txt_fits(const mdns_service_cache_t *replaced, const mdns_txt_linked_item_t *new_txt)
+{
+    const size_t limit = CONFIG_MDNS_CACHE_MAX_TXT_BYTES;
+    size_t size = txt_list_heap_size(new_txt, limit);
+
+    for (const mdns_cache_entry_t *entry = s_cache; entry && size <= limit; entry = entry->next) {
+        for (const mdns_service_cache_t *it = entry->service_cache_list; it && size <= limit; it = it->next) {
+            if (it != replaced) {
+                size += txt_list_heap_size(it->txt_list, limit - size);
+            }
+        }
+    }
+    return size <= limit;
+}
+
 static mdns_cache_update_result_t service_cache_txt_update(mdns_service_cache_t *service_entry,
                                                            mdns_txt_linked_item_t *new_txt, uint32_t ttl)
 {
@@ -1045,6 +1083,13 @@ mdns_cache_update_result_t mdns_priv_cache_update_txt(const esp_netif_t *esp_net
     }
 
     ttl = cache_clamp_ttl(ttl);
+
+    // Check updates too: replacing TXT of an existing record is not subject to the record limit
+    if (!cache_txt_fits(service_entry, txt)) {
+        ESP_LOGW(TAG, "TXT cache limit reached, dropping TXT data");
+        mdns_utils_free_txt_linked_list(txt);
+        return MDNS_CACHE_ERROR;
+    }
 
     if (!service_entry) {
         owner_entry = cache_get_or_add_entry(NULL, esp_netif, ip_protocol);
