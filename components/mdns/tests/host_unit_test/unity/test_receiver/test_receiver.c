@@ -31,7 +31,8 @@ static void hostname_changed_callback(const char *hostname, void *arg)
 
 static void test_hostname_changed_callback(void)
 {
-    hostname_changed_callback_context_t context = { 0 };
+    // Static, because the callback stays registered after this test
+    static hostname_changed_callback_context_t context;
 
     TEST_ASSERT_EQUAL(ESP_OK, mdns_register_hostname_changed_callback(hostname_changed_callback, &context));
 
@@ -209,6 +210,173 @@ static void test_mdns_discovery_questions_deduped(void)
     mdns_priv_create_answer_from_parsed_packet_Stub(mdns_priv_create_answer_from_parsed_packet_Callback);
 }
 
+// ----------------- Conflict rename tests -----------------
+
+// Sends a record that wins a conflict while our records are probing
+static void send_winning_record(const char *name, uint16_t type, uint8_t *data, size_t data_len)
+{
+    mdns_test_answer_t answers[] = {{ name, type, 1, 120, data_len, data }};
+    size_t packet_len;
+    uint8_t *packet = create_mdns_test_packet(NULL, 0, answers, 1, NULL, 0, &packet_len);
+    TEST_ASSERT_NOT_NULL(packet);
+    mdns_priv_pcb_is_probing_ExpectAnyArgsAndReturn(true);
+    mdns_priv_pcb_set_probe_failed_ExpectAnyArgs();
+    send_packet(true, false, packet, packet_len);
+    free(packet);
+}
+
+static void send_winning_srv(const char *instance)
+{
+    char name[2 * MDNS_NAME_BUF_LEN];
+    snprintf(name, sizeof(name), "%s._conflict._tcp.local", instance);
+    // The longer target host wins
+    uint8_t srv_data[MDNS_SRV_FQDN_OFFSET + MDNS_NAME_BUF_LEN] = { 0, 0, 0, 0, 0, 80 }; // priority, weight, port
+    size_t len = MDNS_SRV_FQDN_OFFSET + encode_dns_name(srv_data + MDNS_SRV_FQDN_OFFSET,
+                                                        "a-long-hostname-that-wins-the-conflict.local");
+    send_winning_record(name, MDNS_TYPE_SRV, srv_data, len);
+}
+
+static void add_conflict_service(const char *instance)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add(instance, "_conflict", "_tcp", 80, NULL, 0));
+}
+
+static bool has_conflict_service(const char *instance)
+{
+    return mdns_service_exists_with_instance(instance, "_conflict", "_tcp", NULL);
+}
+
+static void remove_conflict_services(void)
+{
+    while (mdns_service_exists("_conflict", "_tcp", NULL)) {
+        TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove("_conflict", "_tcp"));
+    }
+}
+
+static void test_conflict_rename_skips_used_instance(void)
+{
+    add_conflict_service("foo");
+    add_conflict_service("foo-2");
+    add_conflict_service("foo-3");
+    send_winning_srv("foo");
+
+    TEST_ASSERT_FALSE(has_conflict_service("foo"));
+    TEST_ASSERT_TRUE(has_conflict_service("foo-4"));
+    // Each name finds one service
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove_for_host("foo-2", "_conflict", "_tcp", NULL));
+    TEST_ASSERT_FALSE(has_conflict_service("foo-2"));
+    remove_conflict_services();
+}
+
+static void test_conflict_rename_skips_default_instance(void)
+{
+    // Both a NULL and an empty instance name stand for the default instance, and the case does not matter
+    const char *default_names[] = { NULL, "" };
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_instance_name_set("FOO-2"));
+    for (size_t i = 0; i < 2; i++) {
+        add_conflict_service(default_names[i]);
+        add_conflict_service("foo");
+        send_winning_srv("foo");
+        TEST_ASSERT_TRUE(has_conflict_service("foo-3"));
+        remove_conflict_services();
+    }
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_instance_name_set("test2"));
+}
+
+static void test_conflict_rename_of_default_instance_skips_used_instance(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_instance_name_set("dev"));
+    add_conflict_service(NULL);
+    add_conflict_service("dev-2");
+    send_winning_srv("dev");
+
+    TEST_ASSERT_EQUAL_STRING("dev-3", mdns_priv_get_instance());
+    remove_conflict_services();
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_instance_name_set("test2"));
+}
+
+static void test_conflict_rename_of_hostname_skips_delegated_host(void)
+{
+    uint8_t ip[] = { 255, 255, 255, 254 };  // the higher address wins
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_hostname_set("host"));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_delegate_hostname_add("host-2", NULL));
+    // This service is added before its host is delegated
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_add_for_host("other", "_conflict", "_tcp", "host-3", 80, NULL, 0));
+    send_winning_record("host.local", MDNS_TYPE_A, ip, sizeof(ip));
+
+    TEST_ASSERT_EQUAL_STRING("host-4", mdns_priv_get_global_hostname());
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_delegate_hostname_remove("host-2"));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_service_remove_for_host("other", "_conflict", "_tcp", "host-3"));
+}
+
+static void test_conflict_rename_of_hostname_skips_used_instance(void)
+{
+    // Without a default instance name, a service without an instance name uses the hostname
+    mdns_priv_set_instance(NULL);
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_hostname_set("host"));
+    add_conflict_service(NULL);
+    add_conflict_service("host-2");
+    send_winning_srv("host");
+
+    TEST_ASSERT_EQUAL_STRING("host-3", mdns_priv_get_global_hostname());
+    remove_conflict_services();
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_instance_name_set("test2"));
+}
+
+static void test_conflict_rename_fits_dns_label(void)
+{
+    char name[MDNS_DNS_LABEL_MAX_LEN + 1];
+    char expected[MDNS_DNS_LABEL_MAX_LEN + 1];
+
+    // The longest name is shortened to make room for the number
+    memset(name, 'a', MDNS_DNS_LABEL_MAX_LEN);
+    name[MDNS_DNS_LABEL_MAX_LEN] = 0;
+    add_conflict_service(name);
+    send_winning_srv(name);
+    memcpy(expected, name, sizeof(expected));
+    strcpy(expected + MDNS_DNS_LABEL_MAX_LEN - 2, "-2");
+    TEST_ASSERT_TRUE(has_conflict_service(expected));
+
+    // The new name is a valid label, so that a conflict for it is resolved too
+    send_winning_srv(expected);
+    strcpy(expected + MDNS_DNS_LABEL_MAX_LEN - 2, "-3");
+    TEST_ASSERT_TRUE(has_conflict_service(expected));
+    remove_conflict_services();
+
+    // A number that gets one more digit: 60 characters and "-99" become 59 characters and "-100"
+    strcpy(name + MDNS_DNS_LABEL_MAX_LEN - 3, "-99");
+    add_conflict_service(name);
+    send_winning_srv(name);
+    memset(expected, 'a', sizeof(expected));
+    strcpy(expected + MDNS_DNS_LABEL_MAX_LEN - 4, "-100");
+    TEST_ASSERT_TRUE(has_conflict_service(expected));
+    remove_conflict_services();
+
+    // A two-byte character (U+00E9) at the end is removed as a whole: 60 characters remain
+    memset(name, 'a', sizeof(name));
+    strcpy(name + 60, "\xc3\xa9" "a");
+    add_conflict_service(name);
+    send_winning_srv(name);
+    memset(expected, 'a', sizeof(expected));
+    strcpy(expected + 60, "-2");
+    TEST_ASSERT_TRUE(has_conflict_service(expected));
+    remove_conflict_services();
+}
+
+static void test_conflict_rename_with_large_number(void)
+{
+    // A long number is part of the name, also if it does not fit in an integer
+    add_conflict_service("foo-12345678");
+    send_winning_srv("foo-12345678");
+    TEST_ASSERT_TRUE(has_conflict_service("foo-12345678-2"));
+    remove_conflict_services();
+
+    add_conflict_service("foo-99999999999999999999");
+    send_winning_srv("foo-99999999999999999999");
+    TEST_ASSERT_TRUE(has_conflict_service("foo-99999999999999999999-2"));
+    remove_conflict_services();
+}
+
 // Index that the esp_netif_get_netif_impl_index() stub returns for a netif
 #define ZONE_TEST_NETIF_INDEX 2
 
@@ -368,6 +536,20 @@ void run_unity_tests(void)
     RUN_TEST(test_mdns_aaaa_zone);
 
     RUN_TEST(test_mdns_aaaa_zone_in_query_results);
+
+    RUN_TEST(test_conflict_rename_skips_used_instance);
+
+    RUN_TEST(test_conflict_rename_skips_default_instance);
+
+    RUN_TEST(test_conflict_rename_of_default_instance_skips_used_instance);
+
+    RUN_TEST(test_conflict_rename_of_hostname_skips_delegated_host);
+
+    RUN_TEST(test_conflict_rename_of_hostname_skips_used_instance);
+
+    RUN_TEST(test_conflict_rename_fits_dns_label);
+
+    RUN_TEST(test_conflict_rename_with_large_number);
 
     UNITY_END();
 }
