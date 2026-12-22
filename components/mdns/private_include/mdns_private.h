@@ -115,6 +115,7 @@
 #define MDNS_US_PER_SEC             1000000LL
 #define MDNS_PERCENTAGE             100
 #define MDNS_DNS_LABEL_LEN_SIZE     1                       // 1-byte length prefix per DNS label
+#define MDNS_DNS_LABEL_MAX_LEN      63                      // Maximum length of a DNS label
 #define MDNS_DNS_ROOT_LABEL_SIZE    1                       // 1-byte null terminator at end of FQDN
 #define MDNS_QUESTION_FOOTER_SIZE   4                       // QTYPE (2 bytes) + QCLASS (2 bytes)
 

@@ -4,6 +4,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <inttypes.h>
 #include <string.h>
 #include "sdkconfig.h"
 #include "esp_log.h"
@@ -146,45 +147,115 @@ static esp_err_t strdup_check(char **out, char *in)
     return ESP_OK;
 }
 
-/*
- * @brief  Appends/increments a number to name/instance in case of collision
- * */
-static char *mangle_name(char *in)
+/**
+ * @brief  Check if a service of the type and protocol has the instance name, also as the default instance
+ */
+static bool is_instance_in_use(const char *name, const mdns_service_t *service)
 {
-    char *p = strrchr(in, '-');
-    int suffix = 0;
-    if (p == NULL) {
-        //No - in ``in``
-        suffix = 2;
-    } else {
-        char *endp = NULL;
-        suffix = strtol(p + 1, &endp, 10);
-        if (*endp != 0) {
-            //suffix is not numerical
-            suffix = 2;
-            p = NULL; //so we append -suffix to the entire string
+    for (mdns_srv_item_t *s = mdns_priv_get_services(); s; s = s->next) {
+        const char *instance = mdns_utils_get_service_instance_name(s->service);
+        if (instance && !strcasecmp(instance, name) &&
+                mdns_utils_service_match(s->service, service->service, service->proto, NULL)) {
+            return true;
         }
     }
-    char *ret;
-    if (p == NULL) {
-        //need to add -2 to string
-        ret = mdns_mem_malloc(strlen(in) + 3);
-        if (ret == NULL) {
-            HOOK_MALLOC_FAILED;
-            return NULL;
+    return false;
+}
+
+/**
+ * @brief  Check if a new default instance name is the instance name of another service
+ *
+ * The services without an instance name use the default instance name.
+ */
+static bool is_default_instance_in_use(const char *name)
+{
+    for (mdns_srv_item_t *s = mdns_priv_get_services(); s; s = s->next) {
+        if (mdns_utils_str_null_or_empty(s->service->instance) && is_instance_in_use(name, s->service)) {
+            return true;
         }
-        sprintf(ret, "%s-2", in);
+    }
+    return false;
+}
+
+/**
+ * @brief  Check if a new hostname is the name of another host, or the instance name of another service
+ */
+static bool is_hostname_in_use(const char *name)
+{
+    if (mdns_utils_hostname_is_ours(name)) {
+        return true;
+    }
+    // A service can be added for a host before the host is delegated
+    for (mdns_srv_item_t *s = mdns_priv_get_services(); s; s = s->next) {
+        if (s->service->hostname && !strcasecmp(s->service->hostname, name)) {
+            return true;
+        }
+    }
+    // Without a default instance name, the hostname is the default instance name
+    return mdns_utils_str_null_or_empty(mdns_priv_get_instance()) && is_default_instance_in_use(name);
+}
+
+/**
+ * @brief  Appends a number to a name, or increments the number at its end
+ *
+ * Shortens the name if the result would be longer than a DNS label.
+ */
+static void add_suffix(char out[MDNS_DNS_LABEL_MAX_LEN + 1], const char *name, size_t name_len, uint32_t number)
+{
+    char suffix[12];
+    size_t suffix_len = snprintf(suffix, sizeof(suffix), "-%" PRIu32, number);
+    size_t len = MDNS_DNS_LABEL_MAX_LEN - suffix_len;
+    if (name_len <= len) {
+        len = name_len;
     } else {
-        size_t in_len = strlen(in);
-        ret = mdns_mem_malloc(in_len + 2); //one extra byte in case 9-10 or 99-100 etc
-        if (ret == NULL) {
-            HOOK_MALLOC_FAILED;
-            return NULL;
+        // Do not cut a UTF-8 character in the middle
+        while (len > 0 && ((uint8_t)name[len] & 0xC0) == 0x80) {
+            len--;
         }
-        memcpy(ret, in, in_len);
-        int baseLen = p - in; //length of 'bla' in 'bla-123'
-        //overwrite suffix with new suffix
-        sprintf(ret + baseLen, "-%d", suffix + 1);
+    }
+    memcpy(out, name, len);
+    memcpy(out + len, suffix, suffix_len + 1);
+}
+
+/**
+ * @brief  Creates a new name for a hostname or an instance after a collision
+ *
+ * The name gets the next number that this device does not use yet for another host or service.
+ *
+ * @param in       Current name
+ * @param service  Service whose instance is renamed, NULL if the default instance or the hostname is renamed
+ * @param is_host  true if the hostname is renamed
+ */
+static char *mangle_name(const char *in, const mdns_service_t *service, bool is_host)
+{
+    // A longer number, such as a serial number, is part of the name
+    const long max_number = 999999;
+    size_t len = strlen(in);
+    uint32_t number = 2;
+    const char *p = strrchr(in, '-');
+    if (p) {
+        char *endp = NULL;
+        long current = strtol(p + 1, &endp, 10);
+        if (*endp == 0 && current >= 0 && current < max_number) {
+            len = p - in;
+            number = current + 1;
+        }
+    }
+
+    char name[MDNS_DNS_LABEL_MAX_LEN + 1];
+    bool in_use;
+    do {
+        add_suffix(name, in, len, number++);
+        if (service) {
+            in_use = is_instance_in_use(name, service);
+        } else {
+            in_use = is_host ? is_hostname_in_use(name) : is_default_instance_in_use(name);
+        }
+    } while (in_use);
+
+    char *ret = mdns_mem_strdup(name);
+    if (!ret) {
+        HOOK_MALLOC_FAILED;
     }
     return ret;
 }
@@ -1159,20 +1230,20 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                             if (mdns_priv_pcb_is_probing(packet)) {
                                 mdns_priv_pcb_set_probe_failed(packet);
                                 if (!mdns_utils_str_null_or_empty(service->service->instance)) {
-                                    char *new_instance = mangle_name((char *) service->service->instance);
+                                    char *new_instance = mangle_name(service->service->instance, service->service, false);
                                     if (new_instance) {
                                         mdns_mem_free((char *)service->service->instance);
                                         service->service->instance = new_instance;
                                     }
                                     mdns_priv_probe_all_pcbs(&service, 1, false, false);
                                 } else if (!mdns_utils_str_null_or_empty(mdns_priv_get_instance())) {
-                                    char *new_instance = mangle_name((char *) mdns_priv_get_instance());
+                                    char *new_instance = mangle_name(mdns_priv_get_instance(), NULL, false);
                                     if (new_instance) {
                                         mdns_priv_set_instance(new_instance);
                                     }
                                     mdns_priv_restart_all_pcbs_no_instance();
                                 } else {
-                                    char *new_host = mangle_name((char *) mdns_priv_get_global_hostname());
+                                    char *new_host = mangle_name(mdns_priv_get_global_hostname(), NULL, true);
                                     if (new_host) {
                                         mdns_priv_remap_self_service_hostname(mdns_priv_get_global_hostname(), new_host);
                                         mdns_priv_set_global_hostname(new_host);
@@ -1317,7 +1388,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                         if (mdns_priv_pcb_is_probing(packet)) {
                             if (col && (parsed_packet->probe || parsed_packet->authoritative)) {
                                 mdns_priv_pcb_set_probe_failed(packet);
-                                char *new_host = mangle_name((char *) mdns_priv_get_global_hostname());
+                                char *new_host = mangle_name(mdns_priv_get_global_hostname(), NULL, true);
                                 if (new_host) {
                                     mdns_priv_remap_self_service_hostname(mdns_priv_get_global_hostname(), new_host);
                                     mdns_priv_set_global_hostname(new_host);
@@ -1385,7 +1456,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                         if (mdns_priv_pcb_is_probing(packet)) {
                             if (col && (parsed_packet->probe || parsed_packet->authoritative)) {
                                 mdns_priv_pcb_set_probe_failed(packet);
-                                char *new_host = mangle_name((char *) mdns_priv_get_global_hostname());
+                                char *new_host = mangle_name(mdns_priv_get_global_hostname(), NULL, true);
                                 if (new_host) {
                                     mdns_priv_remap_self_service_hostname(mdns_priv_get_global_hostname(), new_host);
                                     mdns_priv_set_global_hostname(new_host);
