@@ -186,6 +186,18 @@ menu "mDNS"
             and the related receive/send paths. Disable to save flash memory
             when the application only advertises services or uses one-shot queries.
 
+    config MDNS_CACHE_MAX_RECORDS
+        int "Max cached browse records"
+        depends on MDNS_ENABLE_BROWSE
+        range 16 2048
+        default 256
+        help
+            Maximum browse-cache records (PTR, subtype, SRV, TXT, A/AAAA).
+            Further records are dropped, which limits cache growth when the
+            LAN is flooded with responses. Existing records can still be
+            updated. Note that this limits the number of records, not their
+            size, so it is not a strict bound on the heap used by the cache.
+
     config MDNS_RESPOND_REVERSE_QUERIES
         bool "Enable responding to IPv4 reverse queries"
         default n
