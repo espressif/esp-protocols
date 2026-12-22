@@ -1,0 +1,3 @@
+# AES-CM through PSA instead of the AES peripheral (IDF v6 and later):
+# exercises the PSA path
+CONFIG_SRTP2_AES_ICM_ESP_AES=n

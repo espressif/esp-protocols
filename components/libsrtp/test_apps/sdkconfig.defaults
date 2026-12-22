@@ -1,3 +1,5 @@
 # Speed up CI run + small binary
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_FREERTOS_UNICORE=y
+# srtp_driver keeps its test packets on the stack
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
