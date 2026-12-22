@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdatomic.h>
 #include <string.h>
 #include "sdkconfig.h"
 #include "esp_log.h"
@@ -50,6 +51,7 @@ struct mdns_interfaces {
     esp_netif_t *netif;
     const mdns_predef_if_t predef_if;
     mdns_if_t duplicate;
+    _Atomic uint32_t registration; // incremented when a netif is registered in this slot
 };
 
 /*
@@ -149,17 +151,26 @@ mdns_if_t mdns_priv_get_if_from_netif(const esp_netif_t *esp_netif)
     for (int i = 0; i < MDNS_MAX_INTERFACES; ++i) {
         // The predefined netifs in the static array are NULL when firstly calling this function
         // if IPv4 is disabled. Set these netifs here.
-        if (s_esp_netifs[i].netif == NULL && s_esp_netifs[i].predefined) {
-            s_esp_netifs[i].netif = netif_from_preset(s_esp_netifs[i].predef_if);
+        // Read the netif only once, because the mDNS task can clear it at the same time.
+        esp_netif_t *netif = s_esp_netifs[i].netif;
+        if (netif == NULL && s_esp_netifs[i].predefined) {
+            netif = netif_from_preset(s_esp_netifs[i].predef_if);
+            s_esp_netifs[i].netif = netif;
         }
-        if (esp_netif == s_esp_netifs[i].netif) {
+        if (esp_netif == netif) {
             return i;
         }
     }
     return MDNS_MAX_INTERFACES;
 }
 
-static esp_err_t post_custom_action(mdns_if_t mdns_if, mdns_event_actions_t event_action)
+bool mdns_priv_netif_is_action_current(const mdns_action_t *action)
+{
+    mdns_if_t mdns_if = action->data.sys_event.interface;
+    return mdns_if < MDNS_MAX_INTERFACES && action->data.sys_event.registration == s_esp_netifs[mdns_if].registration;
+}
+
+static esp_err_t post_system_event_action(mdns_if_t mdns_if, uint32_t registration, mdns_event_actions_t event_action)
 {
     if (!mdns_priv_is_server_init() || mdns_if >= MDNS_MAX_INTERFACES) {
         return ESP_ERR_INVALID_STATE;
@@ -173,11 +184,20 @@ static esp_err_t post_custom_action(mdns_if_t mdns_if, mdns_event_actions_t even
     action->type = ACTION_SYSTEM_EVENT;
     action->data.sys_event.event_action = event_action;
     action->data.sys_event.interface = mdns_if;
+    action->data.sys_event.registration = registration;
 
     if (!mdns_priv_queue_action(action)) {
         mdns_mem_free(action);
     }
     return ESP_OK;
+}
+
+/**
+ * @brief  Post an action for a predefined interface, whose slot is never registered
+ */
+static inline esp_err_t post_custom_action(mdns_if_t mdns_if, mdns_event_actions_t event_action)
+{
+    return post_system_event_action(mdns_if, 0, event_action);
 }
 
 #if defined(CONFIG_MDNS_ENABLE_BROWSE) && (CONFIG_MDNS_PREDEF_NETIF_STA || CONFIG_MDNS_PREDEF_NETIF_AP || CONFIG_MDNS_PREDEF_NETIF_ETH)
@@ -302,9 +322,9 @@ static void handle_system_event_for_preset(void *arg, esp_event_base_t event_bas
                     if (mdns_if >= MDNS_MAX_INTERFACES) {
                         return;
                     }
-                    // mdns_if is already an internal index, not a predefined interface
-                    post_custom_action(mdns_if, MDNS_EVENT_ENABLE_IP6);
-                    post_custom_action(mdns_if, MDNS_EVENT_ANNOUNCE_IP4);
+                    // The netif can be a registered one, not only a predefined interface
+                    mdns_netif_action(event->esp_netif, MDNS_EVENT_ENABLE_IP6);
+                    mdns_netif_action(event->esp_netif, MDNS_EVENT_ANNOUNCE_IP4);
 #ifdef CONFIG_MDNS_ENABLE_BROWSE
                     post_browse_send_by_ip_protocol_action(mdns_if, MDNS_IP_PROTOCOL_V6);
 #endif
@@ -421,7 +441,17 @@ esp_err_t mdns_priv_netif_deinit(void)
  * */
 esp_err_t mdns_netif_action(esp_netif_t *esp_netif, mdns_event_actions_t event_action)
 {
-    return post_custom_action(mdns_priv_get_if_from_netif(esp_netif), event_action);
+    mdns_if_t mdns_if = mdns_priv_get_if_from_netif(esp_netif);
+    if (mdns_if >= MDNS_MAX_INTERFACES) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint32_t registration = s_esp_netifs[mdns_if].registration;
+    // Another task can replace the netif after the lookup. The registration belongs to this netif only if
+    // the netif is still in the slot.
+    if (mdns_priv_get_if_from_netif(esp_netif) != mdns_if) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return post_system_event_action(mdns_if, registration, event_action);
 }
 
 esp_err_t mdns_register_netif(esp_netif_t *esp_netif)
@@ -441,6 +471,9 @@ esp_err_t mdns_register_netif(esp_netif_t *esp_netif)
 
     for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; ++i) {
         if (!s_esp_netifs[i].predefined && s_esp_netifs[i].netif == NULL) {
+            // Actions that are still queued for the previous netif of this slot must not run for this one.
+            // Increment first, so that a task that finds the new netif in the slot also reads its registration.
+            s_esp_netifs[i].registration++;
             s_esp_netifs[i].netif = esp_netif;
             err = ESP_OK;
             break;

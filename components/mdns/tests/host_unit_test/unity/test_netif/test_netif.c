@@ -9,6 +9,7 @@
 
 #include "esp_netif_types.h"
 #include "mdns.h"
+#include "mdns_engine_test.h"
 #include "mdns_mem_caps.h"
 #include "mdns_mem_caps_test.h"
 #include "mdns_netif.h"
@@ -61,6 +62,7 @@ void mdns_test_tear_down(void)
     mdns_unregister_netif(test_netif_a());
     mdns_unregister_netif(test_netif_b());
     mdns_test_networking_track_ready(false);
+    mdns_test_engine_hold_system_events(false);
 }
 
 void setup_cmock(void)
@@ -311,6 +313,70 @@ static void test_pcb_cycles_do_not_leak_memory(void)
     assert_balanced(slot, MDNS_IP_PROTOCOL_V6, false);
 }
 
+// ----------------- Queued action tests -----------------
+//
+// An action is queued with the index of the interface. It must not run for a netif that is
+// registered in the same slot after the action was posted.
+
+static void test_queued_disable_keeps_next_netif_registered(void)
+{
+    mdns_if_t slot = register_netif_a();
+    mdns_test_engine_hold_system_events(true);
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_netif_action(test_netif_a(), MDNS_EVENT_DISABLE_IP4));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_unregister_netif(test_netif_a()));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_netif(test_netif_b()));
+    TEST_ASSERT_EQUAL(slot, find_netif_slot(test_netif_b()));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_netif_action(test_netif_b(), MDNS_EVENT_ENABLE_IP4));
+
+    TEST_ASSERT_EQUAL_size_t(2, mdns_test_engine_run_held());
+    TEST_ASSERT_EQUAL(slot, find_netif_slot(test_netif_b()));
+    TEST_ASSERT_TRUE(mdns_priv_if_ready(slot, MDNS_IP_PROTOCOL_V4));
+}
+
+static void test_queued_enable_does_not_enable_next_netif(void)
+{
+    mdns_if_t slot = register_netif_a();
+    mdns_test_engine_hold_system_events(true);
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_netif_action(test_netif_a(), MDNS_EVENT_ENABLE_IP4));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_unregister_netif(test_netif_a()));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_netif(test_netif_b()));
+    TEST_ASSERT_EQUAL(slot, find_netif_slot(test_netif_b()));
+
+    TEST_ASSERT_EQUAL_size_t(1, mdns_test_engine_run_held());
+    TEST_ASSERT_FALSE(mdns_priv_if_ready(slot, MDNS_IP_PROTOCOL_V4));
+}
+
+// A new netif can have the address of a netif that was destroyed, so the address does not tell them apart.
+static void test_queued_disable_keeps_netif_at_same_address_registered(void)
+{
+    mdns_if_t slot = register_netif_a();
+    mdns_test_engine_hold_system_events(true);
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_netif_action(test_netif_a(), MDNS_EVENT_DISABLE_IP4));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_unregister_netif(test_netif_a()));
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_netif(test_netif_a()));
+
+    TEST_ASSERT_EQUAL_size_t(1, mdns_test_engine_run_held());
+    TEST_ASSERT_EQUAL(slot, find_netif_slot(test_netif_a()));
+}
+
+static void test_queued_actions_run_for_registered_netif(void)
+{
+    mdns_if_t slot = register_netif_a();
+    mdns_test_engine_hold_system_events(true);
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_netif_action(test_netif_a(), MDNS_EVENT_ENABLE_IP4 | MDNS_EVENT_ENABLE_IP6));
+    TEST_ASSERT_EQUAL_size_t(1, mdns_test_engine_run_held());
+    TEST_ASSERT_TRUE(mdns_priv_if_ready(slot, MDNS_IP_PROTOCOL_V4));
+    TEST_ASSERT_TRUE(mdns_priv_if_ready(slot, MDNS_IP_PROTOCOL_V6));
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_netif_action(test_netif_a(), MDNS_EVENT_DISABLE_IP4));
+    TEST_ASSERT_EQUAL_size_t(1, mdns_test_engine_run_held());
+    TEST_ASSERT_FALSE(mdns_priv_if_ready(slot, MDNS_IP_PROTOCOL_V4));
+}
+
 void run_unity_tests(void)
 {
     UNITY_BEGIN();
@@ -325,5 +391,9 @@ void run_unity_tests(void)
     RUN_TEST(test_pcb_deinit_leaves_every_enabled_interface);
     RUN_TEST(test_pcb_netif_deinit_disables_all_interfaces);
     RUN_TEST(test_pcb_cycles_do_not_leak_memory);
+    RUN_TEST(test_queued_disable_keeps_next_netif_registered);
+    RUN_TEST(test_queued_enable_does_not_enable_next_netif);
+    RUN_TEST(test_queued_disable_keeps_netif_at_same_address_registered);
+    RUN_TEST(test_queued_actions_run_for_registered_netif);
     UNITY_END();
 }

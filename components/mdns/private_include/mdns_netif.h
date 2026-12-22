@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -69,6 +69,19 @@ esp_netif_t *mdns_priv_get_esp_netif(mdns_if_t tcpip_if);
  * @return Internal interface index in [0, MDNS_MAX_INTERFACES), or MDNS_MAX_INTERFACES if not found.
  */
 mdns_if_t mdns_priv_get_if_from_netif(const esp_netif_t *esp_netif);
+
+/**
+ * @brief Checks if a queued system event action still belongs to the netif of its interface
+ *
+ * An action holds the index of the interface. If another netif was registered in the same slot after the
+ * action was posted, the action must not run.
+ *
+ * @note Called from the service task before it runs the action
+ *
+ * @param action Action of type ACTION_SYSTEM_EVENT
+ * @return true if the action can run, false if it is for a netif that was registered in the slot before
+ */
+bool mdns_priv_netif_is_action_current(const mdns_action_t *action);
 
 #ifdef __cplusplus
 }

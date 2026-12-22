@@ -181,7 +181,9 @@ static void execute_action(mdns_action_t *action)
 {
     switch (action->type) {
     case ACTION_SYSTEM_EVENT:
-        perform_event_action(action->data.sys_event.interface, action->data.sys_event.event_action);
+        if (mdns_priv_netif_is_action_current(action)) {
+            perform_event_action(action->data.sys_event.interface, action->data.sys_event.event_action);
+        }
         break;
     case ACTION_SEARCH_ADD:
     case ACTION_SEARCH_SEND:

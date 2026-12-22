@@ -411,6 +411,7 @@ typedef struct {
         struct {
             mdns_if_t interface;
             mdns_event_actions_t event_action;
+            uint32_t registration; // registration of the interface's netif when the action was posted
         } sys_event;
         struct {
             mdns_search_once_t *search;
