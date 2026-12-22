@@ -654,17 +654,6 @@ static bool question_matches(mdns_parsed_question_t *question, uint16_t type, md
     }
     if (type == MDNS_TYPE_A || type == MDNS_TYPE_AAAA) {
         return true;
-    } else if (type == MDNS_TYPE_PTR || type == MDNS_TYPE_SDPTR) {
-        if (question->service && question->proto && question->domain
-                && !strcasecmp(service->service->service, question->service)
-                && !strcasecmp(service->service->proto, question->proto)
-                && !strcasecmp(MDNS_UTILS_DEFAULT_DOMAIN, question->domain)) {
-            if (!service->service->instance) {
-                return true;
-            } else if (service->service->instance && question->host && !strcasecmp(service->service->instance, question->host)) {
-                return true;
-            }
-        }
     } else if (service && (type == MDNS_TYPE_SRV || type == MDNS_TYPE_TXT)) {
         const char *name = mdns_utils_get_service_instance_name(service->service);
         if (name && question->host && question->service && question->proto && question->domain
@@ -1028,11 +1017,9 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                     } else {
                         service = mdns_utils_get_service_item(name->service, name->proto, NULL);
                     }
-                    if (discovery && service) {
-                        remove_parsed_question(parsed_packet, MDNS_TYPE_SDPTR, service);
-                    } else if (service && parsed_packet->questions && !parsed_packet->probe) {
-                        remove_parsed_question(parsed_packet, type, service);
-                    } else if (service) {
+                    // The other services of the type may still have to answer the questions of this packet,
+                    // so the questions stay, and the response leaves out the known answers.
+                    if (service && !discovery && (!parsed_packet->questions || parsed_packet->probe)) {
                         //check if TTL is more than half of the full TTL value (4500)
                         if (ttl > (MDNS_ANSWER_PTR_TTL / 2)) {
                             mdns_priv_remove_scheduled_answer(packet->tcpip_if, packet->ip_protocol, type, service);

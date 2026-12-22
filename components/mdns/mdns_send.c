@@ -535,6 +535,33 @@ static uint8_t append_reverse_ptr_record(uint8_t *packet, uint16_t *index, const
 }
 #endif /* CONFIG_MDNS_RESPOND_REVERSE_QUERIES */
 
+/**
+ * @brief  Check if the querier already knows the PTR record that answers the question for the service
+ */
+static bool is_known_answer(const mdns_service_t *service, const mdns_parsed_question_t *question,
+                            const mdns_parsed_record_t *records)
+{
+    // The records are PTR records of service types. They do not answer a question for a subtype, or an ANY
+    // question for an instance, which asks for its SRV and TXT records.
+    if (question->sub || (question->type == MDNS_TYPE_ANY && question->host)) {
+        return false;
+    }
+    for (const mdns_parsed_record_t *r = records; r; r = r->next) {
+        if (r->ttl < (MDNS_ANSWER_PTR_TTL / 2)) {
+            continue;
+        }
+        // A record without an instance names a service type, which answers only the enumeration of service types
+        if (question->type == MDNS_TYPE_SDPTR) {
+            if (!r->host && mdns_utils_service_match(service, r->service, r->proto, NULL)) {
+                return true;
+            }
+        } else if (r->host && mdns_utils_service_match_instance(service, r->host, r->service, r->proto, NULL)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void mdns_priv_create_answer_from_parsed_packet(mdns_parsed_packet_t *parsed_packet)
 {
     if (!parsed_packet->questions) {
@@ -554,6 +581,7 @@ void mdns_priv_create_answer_from_parsed_packet(mdns_parsed_packet_t *parsed_pac
     mdns_parsed_question_t *q = parsed_packet->questions;
     uint32_t out_record_nums = 0;
     while (q) {
+        const uint32_t previous_record_nums = out_record_nums;
         shared = q->type == MDNS_TYPE_PTR || q->type == MDNS_TYPE_SDPTR || !parsed_packet->probe;
         // DNS-SD subtypes only define PTR records at the subtype owner name.
         // Do not interpret the subtype label as an instance name for SRV/TXT.
@@ -577,23 +605,7 @@ void mdns_priv_create_answer_from_parsed_packet(mdns_parsed_packet_t *parsed_pac
             mdns_srv_item_t *service = mdns_priv_get_services();
             while (service) {
                 if (service_match_ptr_question(service->service, q)) {
-                    mdns_parsed_record_t *r = parsed_packet->records;
-                    bool is_record_exist = false;
-                    while (r) {
-                        if (service->service->instance && r->host) {
-                            if (mdns_utils_service_match_instance(service->service, r->host, r->service, r->proto, NULL) && r->ttl > (MDNS_ANSWER_PTR_TTL / 2)) {
-                                is_record_exist = true;
-                                break;
-                            }
-                        } else if (!service->service->instance && !r->host) {
-                            if (mdns_utils_service_match(service->service, r->service, r->proto, NULL) && r->ttl > (MDNS_ANSWER_PTR_TTL / 2)) {
-                                is_record_exist = true;
-                                break;
-                            }
-                        }
-                        r = r->next;
-                    }
-                    if (!is_record_exist) {
+                    if (!is_known_answer(service->service, q, parsed_packet->records)) {
                         if (!create_answer_from_service(packet, service->service, q, shared, send_flush)) {
                             mdns_priv_free_tx_packet(packet);
                             return;
@@ -662,7 +674,7 @@ void mdns_priv_create_answer_from_parsed_packet(mdns_parsed_packet_t *parsed_pac
             out_question->own_dynamic_memory = true;
             queueToEnd(mdns_out_question_t, packet->questions, out_question);
         }
-        if (q->unicast) {
+        if (q->unicast && out_record_nums > previous_record_nums) {
             unicast = true;
         }
         q = q->next;
