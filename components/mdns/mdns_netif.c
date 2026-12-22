@@ -441,6 +441,10 @@ esp_err_t mdns_register_netif(esp_netif_t *esp_netif)
 
     for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; ++i) {
         if (!s_esp_netifs[i].predefined && s_esp_netifs[i].netif == NULL) {
+            // Disabling one protocol clears the slot, but does not disable the PCB of the other protocol.
+            // Disable both PCBs, so that this netif does not take over the PCB of the previous one.
+            // The slot is still empty, so this does not use the previous netif, which can be destroyed.
+            mdns_priv_pcb_unregister(i);
             s_esp_netifs[i].netif = esp_netif;
             err = ESP_OK;
             break;

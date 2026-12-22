@@ -259,6 +259,73 @@ static void test_pcb_unregister_with_one_protocol_enabled(void)
     TEST_ASSERT_EQUAL_size_t(0, mdns_test_networking_deinit_count(slot, MDNS_IP_PROTOCOL_V4));
 }
 
+// Disabling one protocol clears the slot, so the next netif can take it while the PCB of the other
+// protocol still runs.
+static void check_next_netif_starts_disabled(mdns_ip_protocol_t disabled, mdns_ip_protocol_t running)
+{
+    mdns_if_t slot = register_netif_a();
+    mdns_priv_pcb_enable(slot, disabled);
+    mdns_priv_pcb_enable(slot, running);
+    mdns_priv_pcb_disable(slot, disabled);
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, mdns_unregister_netif(test_netif_a()));
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_netif(test_netif_b()));
+    TEST_ASSERT_EQUAL(slot, find_netif_slot(test_netif_b()));
+    assert_balanced(slot, disabled, false);
+    assert_balanced(slot, running, false);
+    // The previous netif can be destroyed, so it must not be used, and netif B is in no group yet
+    TEST_ASSERT_NULL(mdns_test_networking_deinit_netif(slot, running));
+
+    // Enabling the protocols joins the groups of netif B
+    mdns_priv_pcb_enable(slot, disabled);
+    mdns_priv_pcb_enable(slot, running);
+    TEST_ASSERT_EQUAL_size_t(2, mdns_test_networking_init_count(slot, disabled));
+    TEST_ASSERT_EQUAL_size_t(2, mdns_test_networking_init_count(slot, running));
+    assert_balanced(slot, disabled, true);
+    assert_balanced(slot, running, true);
+}
+
+static void test_next_netif_starts_disabled_after_ip4_disable(void)
+{
+    check_next_netif_starts_disabled(MDNS_IP_PROTOCOL_V4, MDNS_IP_PROTOCOL_V6);
+}
+
+static void test_next_netif_starts_disabled_after_ip6_disable(void)
+{
+    check_next_netif_starts_disabled(MDNS_IP_PROTOCOL_V6, MDNS_IP_PROTOCOL_V4);
+}
+
+static void test_same_netif_starts_disabled_after_one_protocol_disable(void)
+{
+    mdns_if_t slot = register_netif_a();
+    mdns_priv_pcb_enable(slot, MDNS_IP_PROTOCOL_V4);
+    mdns_priv_pcb_enable(slot, MDNS_IP_PROTOCOL_V6);
+    mdns_priv_pcb_disable(slot, MDNS_IP_PROTOCOL_V4);
+
+    // Registering does not enable a protocol, also not for the same netif
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_netif(test_netif_a()));
+    TEST_ASSERT_EQUAL(slot, find_netif_slot(test_netif_a()));
+    assert_balanced(slot, MDNS_IP_PROTOCOL_V4, false);
+    assert_balanced(slot, MDNS_IP_PROTOCOL_V6, false);
+    mdns_priv_pcb_enable(slot, MDNS_IP_PROTOCOL_V6);
+    assert_balanced(slot, MDNS_IP_PROTOCOL_V6, true);
+}
+
+static void test_disable_frees_probe_state_of_stopped_interface(void)
+{
+    mdns_if_t slot = register_netif_a();
+    mdns_priv_pcb_enable(slot, MDNS_IP_PROTOCOL_V4);
+    // The networking layer stops the interface by itself, as the socket layer does after a receive error
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_priv_if_deinit(slot, MDNS_IP_PROTOCOL_V4));
+    mdns_priv_pcb_disable(slot, MDNS_IP_PROTOCOL_V4);
+    ensure_netif_a_registered(slot);
+
+    // The next enable probes the same services again. Address Sanitizer finds an overflow of the new
+    // list if the services of the old probe are still there.
+    mdns_priv_pcb_enable(slot, MDNS_IP_PROTOCOL_V4);
+    TEST_ASSERT_TRUE(mdns_priv_pcb_is_inited(slot, MDNS_IP_PROTOCOL_V4));
+}
+
 static void test_pcb_deinit_leaves_every_enabled_interface(void)
 {
     mdns_if_t slot_a = register_netif_a();
@@ -322,6 +389,10 @@ void run_unity_tests(void)
     RUN_TEST(test_pcb_repeated_enable_and_disable_do_not_unbalance);
     RUN_TEST(test_pcb_failed_init_leaves_interface_off_and_retries);
     RUN_TEST(test_pcb_unregister_with_one_protocol_enabled);
+    RUN_TEST(test_next_netif_starts_disabled_after_ip4_disable);
+    RUN_TEST(test_next_netif_starts_disabled_after_ip6_disable);
+    RUN_TEST(test_same_netif_starts_disabled_after_one_protocol_disable);
+    RUN_TEST(test_disable_frees_probe_state_of_stopped_interface);
     RUN_TEST(test_pcb_deinit_leaves_every_enabled_interface);
     RUN_TEST(test_pcb_netif_deinit_disables_all_interfaces);
     RUN_TEST(test_pcb_cycles_do_not_leak_memory);
