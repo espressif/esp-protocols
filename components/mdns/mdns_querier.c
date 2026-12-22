@@ -270,9 +270,10 @@ mdns_search_once_t *mdns_priv_query_find_from(mdns_search_once_t *s, mdns_name_t
                 s = s->next;
                 continue;
             }
+            esp_netif_t *esp_netif = mdns_priv_get_esp_netif(tcpip_if);
             r = s->result;
             while (r) {
-                if (r->esp_netif == mdns_priv_get_esp_netif(tcpip_if) && r->ip_protocol == ip_protocol && !mdns_utils_str_null_or_empty(r->hostname) && !strcasecmp(name->host, r->hostname)) {
+                if (r->esp_netif == esp_netif && r->ip_protocol == ip_protocol && !mdns_utils_str_null_or_empty(r->hostname) && !strcasecmp(name->host, r->hostname)) {
                     return s;
                 }
                 r = r->next;
@@ -409,10 +410,11 @@ static mdns_tx_packet_t *create_search_packet(mdns_search_once_t *search, mdns_i
     }
 #endif
     if (search->type == MDNS_TYPE_PTR) {
+        esp_netif_t *esp_netif = mdns_priv_get_esp_netif(tcpip_if);
         r = search->result;
         while (r) {
             //full record on the same interface is available
-            if (r->esp_netif != mdns_priv_get_esp_netif(tcpip_if) || r->ip_protocol != ip_protocol || r->instance_name == NULL || r->hostname == NULL || r->addr == NULL) {
+            if (r->esp_netif != esp_netif || r->ip_protocol != ip_protocol || r->instance_name == NULL || r->hostname == NULL || r->addr == NULL) {
                 r = r->next;
                 continue;
             }
@@ -670,9 +672,10 @@ void mdns_priv_query_result_add_txt(mdns_search_once_t *search, mdns_txt_item_t 
                                     size_t txt_count, mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol,
                                     uint32_t ttl)
 {
+    esp_netif_t *esp_netif = mdns_priv_get_esp_netif(tcpip_if);
     mdns_result_t *r = search->result;
     while (r) {
-        if (r->esp_netif == mdns_priv_get_esp_netif(tcpip_if) && r->ip_protocol == ip_protocol) {
+        if (r->esp_netif == esp_netif && r->ip_protocol == ip_protocol) {
             if (r->txt) {
                 goto free_txt;
             }
@@ -695,7 +698,7 @@ void mdns_priv_query_result_add_txt(mdns_search_once_t *search, mdns_txt_item_t 
         r->txt = txt;
         r->txt_value_len = txt_value_len;
         r->txt_count = txt_count;
-        r->esp_netif = mdns_priv_get_esp_netif(tcpip_if);
+        r->esp_netif = esp_netif;
         r->ip_protocol = ip_protocol;
         r->ttl = ttl;
         r->next = search->result;
@@ -748,6 +751,7 @@ static void result_add_ip(mdns_result_t *r, esp_ip_addr_t *ip)
 void mdns_priv_query_result_add_ip(mdns_search_once_t *search, const char *hostname, esp_ip_addr_t *ip,
                                    mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol, uint32_t ttl)
 {
+    esp_netif_t *esp_netif = mdns_priv_get_esp_netif(tcpip_if);
     mdns_result_t *r = NULL;
     mdns_ip_addr_t *a = NULL;
 
@@ -756,7 +760,7 @@ void mdns_priv_query_result_add_ip(mdns_search_once_t *search, const char *hostn
             || search->type == MDNS_TYPE_ANY) {
         r = search->result;
         while (r) {
-            if (r->esp_netif == mdns_priv_get_esp_netif(tcpip_if) && r->ip_protocol == ip_protocol) {
+            if (r->esp_netif == esp_netif && r->ip_protocol == ip_protocol) {
                 result_add_ip(r, ip);
                 mdns_priv_query_update_result_ttl(r, ttl);
                 return;
@@ -780,7 +784,7 @@ void mdns_priv_query_result_add_ip(mdns_search_once_t *search, const char *hostn
             a->next = r->addr;
             r->hostname = mdns_mem_strdup(hostname);
             r->addr = a;
-            r->esp_netif = mdns_priv_get_esp_netif(tcpip_if);
+            r->esp_netif = esp_netif;
             r->ip_protocol = ip_protocol;
             r->next = search->result;
             r->ttl = ttl;
@@ -790,7 +794,7 @@ void mdns_priv_query_result_add_ip(mdns_search_once_t *search, const char *hostn
     } else if (search->type == MDNS_TYPE_PTR || search->type == MDNS_TYPE_SRV) {
         r = search->result;
         while (r) {
-            if (r->esp_netif == mdns_priv_get_esp_netif(tcpip_if) && r->ip_protocol == ip_protocol && !mdns_utils_str_null_or_empty(r->hostname) && !strcasecmp(hostname, r->hostname)) {
+            if (r->esp_netif == esp_netif && r->ip_protocol == ip_protocol && !mdns_utils_str_null_or_empty(r->hostname) && !strcasecmp(hostname, r->hostname)) {
                 result_add_ip(r, ip);
                 mdns_priv_query_update_result_ttl(r, ttl);
                 break;
@@ -806,9 +810,10 @@ void mdns_priv_query_result_add_ip(mdns_search_once_t *search, const char *hostn
 void mdns_priv_query_result_add_srv(mdns_search_once_t *search, const char *hostname, uint16_t port,
                                     mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol, uint32_t ttl)
 {
+    esp_netif_t *esp_netif = mdns_priv_get_esp_netif(tcpip_if);
     mdns_result_t *r = search->result;
     while (r) {
-        if (r->esp_netif == mdns_priv_get_esp_netif(tcpip_if) && r->ip_protocol == ip_protocol && !mdns_utils_str_null_or_empty(r->hostname) && !strcasecmp(hostname, r->hostname)) {
+        if (r->esp_netif == esp_netif && r->ip_protocol == ip_protocol && !mdns_utils_str_null_or_empty(r->hostname) && !strcasecmp(hostname, r->hostname)) {
             mdns_priv_query_update_result_ttl(r, ttl);
             return;
         }
@@ -833,7 +838,7 @@ void mdns_priv_query_result_add_srv(mdns_search_once_t *search, const char *host
         r->service_type = mdns_mem_strdup(search->service);
         r->proto = mdns_mem_strdup(search->proto);
         r->port = port;
-        r->esp_netif = mdns_priv_get_esp_netif(tcpip_if);
+        r->esp_netif = esp_netif;
         r->ip_protocol = ip_protocol;
         r->ttl = ttl;
         r->next = search->result;
@@ -849,9 +854,10 @@ mdns_result_t *mdns_priv_query_result_add_ptr(mdns_search_once_t *search, const 
                                               const char *service_type, const char *proto, mdns_if_t tcpip_if,
                                               mdns_ip_protocol_t ip_protocol, uint32_t ttl)
 {
+    esp_netif_t *esp_netif = mdns_priv_get_esp_netif(tcpip_if);
     mdns_result_t *r = search->result;
     while (r) {
-        if (r->esp_netif == mdns_priv_get_esp_netif(tcpip_if) && r->ip_protocol == ip_protocol && !mdns_utils_str_null_or_empty(r->instance_name) && !strcasecmp(instance, r->instance_name)) {
+        if (r->esp_netif == esp_netif && r->ip_protocol == ip_protocol && !mdns_utils_str_null_or_empty(r->instance_name) && !strcasecmp(instance, r->instance_name)) {
             mdns_priv_query_update_result_ttl(r, ttl);
             return r;
         }
@@ -873,7 +879,7 @@ mdns_result_t *mdns_priv_query_result_add_ptr(mdns_search_once_t *search, const 
             return NULL;
         }
 
-        r->esp_netif = mdns_priv_get_esp_netif(tcpip_if);
+        r->esp_netif = esp_netif;
         r->ip_protocol = ip_protocol;
         r->ttl = ttl;
         r->next = search->result;

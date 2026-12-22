@@ -199,7 +199,8 @@ static void execute_action(mdns_action_t *action)
         mdns_priv_send_action(action, ACTION_RUN);
         break;
     case ACTION_RX_HANDLE:
-        mdns_priv_receive_action(action, ACTION_RUN);
+        // Drop the packet if its netif was destroyed, because its results would have no netif
+        mdns_priv_receive_action(action, mdns_priv_netif_is_destroyed(action->data.rx_handle.packet->tcpip_if) ? ACTION_CLEANUP : ACTION_RUN);
         break;
     case ACTION_HOSTNAME_SET:
     case ACTION_INSTANCE_SET:

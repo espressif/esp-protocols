@@ -416,6 +416,10 @@ static bool create_pcb(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 
     int sock = s_interfaces[tcpip_if].sock;
     esp_netif_t *netif = mdns_priv_get_esp_netif(tcpip_if);
+    if (!netif) {
+        // The netif was destroyed before the enable action ran
+        return false;
+    }
     if (sock < 0) {
         sock = create_socket(netif);
     }

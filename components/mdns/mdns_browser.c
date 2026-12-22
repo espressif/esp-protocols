@@ -516,6 +516,12 @@ void mdns_priv_browse_process_retry_due(int64_t now_us)
 
 mdns_browse_t *mdns_priv_browse_find_consumer(mdns_name_t *name, uint16_t type, mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol)
 {
+    if (!s_browse) {
+        return NULL;
+    }
+    // Only the address records need the netif
+    const bool is_address = type == MDNS_TYPE_A || type == MDNS_TYPE_AAAA;
+    const esp_netif_t *esp_netif = is_address ? mdns_priv_get_esp_netif(tcpip_if) : NULL;
     for (mdns_browse_t *it = s_browse; it; it = it->next) {
         if (it->state != BROWSE_RUNNING) {
             continue;
@@ -555,8 +561,8 @@ mdns_browse_t *mdns_priv_browse_find_consumer(mdns_name_t *name, uint16_t type, 
                     && mdns_utils_str_case_equal(name->host, it->instance)) {
                 return it;
             } else if (it->type == MDNS_BROWSE_TYPE_SERVICE &&
-                       mdns_priv_cache_host_has_service(name->host, mdns_priv_get_esp_netif(tcpip_if),
-                                                        ip_protocol, it->instance, it->service, it->proto)) {
+                       mdns_priv_cache_host_has_service(name->host, esp_netif, ip_protocol,
+                                                        it->instance, it->service, it->proto)) {
                 return it;
             }
             break;

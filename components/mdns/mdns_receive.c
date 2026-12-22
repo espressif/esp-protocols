@@ -770,6 +770,8 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
     const uint8_t *data = mdns_priv_get_packet_data(packet);
     size_t len = mdns_priv_get_packet_len(packet);
     const uint8_t *content = data + MDNS_HEAD_LEN;
+    // Look up the netif only once per packet
+    esp_netif_t *esp_netif = mdns_priv_get_esp_netif(packet->tcpip_if);
     bool do_not_reply = false;
     mdns_search_once_t *search_result = NULL;
 #ifdef CONFIG_MDNS_ENABLE_BROWSE
@@ -785,7 +787,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
 #ifdef CONFIG_LWIP_IPV4
     if (packet->ip_protocol == MDNS_IP_PROTOCOL_V4) {
         esp_netif_ip_info_t if_ip_info;
-        if (esp_netif_get_ip_info(mdns_priv_get_esp_netif(packet->tcpip_if), &if_ip_info) == ESP_OK &&
+        if (esp_netif_get_ip_info(esp_netif, &if_ip_info) == ESP_OK &&
                 memcmp(&if_ip_info.ip.addr, &packet->src.u_addr.ip4.addr, sizeof(esp_ip4_addr_t)) == 0) {
             return;
         }
@@ -794,7 +796,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
 #ifdef CONFIG_LWIP_IPV6
     if (packet->ip_protocol == MDNS_IP_PROTOCOL_V6) {
         struct esp_ip6_addr if_ip6;
-        if (esp_netif_get_ip6_linklocal(mdns_priv_get_esp_netif(packet->tcpip_if), &if_ip6) == ESP_OK &&
+        if (esp_netif_get_ip6_linklocal(esp_netif, &if_ip6) == ESP_OK &&
                 memcmp(&if_ip6, &packet->src.u_addr.ip6, sizeof(esp_ip6_addr_t)) == 0) {
             return;
         }
@@ -1014,7 +1016,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 if (browse_result && !mdns_utils_str_null_or_empty(name->host)
                         && !mdns_utils_str_null_or_empty(browse_result->service)
                         && !mdns_utils_str_null_or_empty(browse_result->proto)) {
-                    (void)mdns_priv_cache_update_ptr(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                    (void)mdns_priv_cache_update_ptr(esp_netif, packet->ip_protocol,
                                                      name->host, browse_result->service, browse_result->proto,
                                                      browse_result->subtype, ttl);
                 }
@@ -1087,7 +1089,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 if (search_result && search_result->type == MDNS_TYPE_PTR) {
                     result = search_result->result;
                     while (result) {
-                        if (mdns_priv_get_esp_netif(packet->tcpip_if) == result->esp_netif
+                        if (esp_netif == result->esp_netif
                                 && packet->ip_protocol == result->ip_protocol
                                 && result->instance_name && !strcmp(name->host, result->instance_name)) {
                             break;
@@ -1118,7 +1120,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 if (browse_result  && !mdns_utils_str_null_or_empty(browse_instance_name)
                         && !mdns_utils_str_null_or_empty(browse_result->service)
                         && !mdns_utils_str_null_or_empty(browse_result->proto)) {
-                    (void)mdns_priv_cache_update_srv(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                    (void)mdns_priv_cache_update_srv(esp_netif, packet->ip_protocol,
                                                      name->host, browse_instance_name, browse_result->service,
                                                      browse_result->proto, priority, weight, port, ttl);
                 }
@@ -1200,7 +1202,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                         && !mdns_utils_str_null_or_empty(browse_result->service)
                         && !mdns_utils_str_null_or_empty(browse_result->proto)) {
                     if (result_txt_linked_list_create(data_ptr, data_len, &txt_linked_list)) {
-                        (void)mdns_priv_cache_update_txt(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                        (void)mdns_priv_cache_update_txt(esp_netif, packet->ip_protocol,
                                                          name->host, browse_result->service, browse_result->proto, txt_linked_list, ttl);
                         txt_linked_list = NULL;
                     }
@@ -1210,7 +1212,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                     if (search_result->type == MDNS_TYPE_PTR) {
                         result = search_result->result;
                         while (result) {
-                            if (mdns_priv_get_esp_netif(packet->tcpip_if) == result->esp_netif
+                            if (esp_netif == result->esp_netif
                                     && packet->ip_protocol == result->ip_protocol
                                     && result->instance_name && !strcmp(name->host, result->instance_name)) {
                                 break;
@@ -1278,7 +1280,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
 #ifdef CONFIG_MDNS_ENABLE_BROWSE
                 if (packet_has_cache_consumer) {
                     if (mdns_priv_browse_has_hostname(name->host, MDNS_BROWSE_TYPE_RECORD_AAAA)) {
-                        (void)mdns_priv_cache_update_addr(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                        (void)mdns_priv_cache_update_addr(esp_netif, packet->ip_protocol,
                                                           name->host, &ip6, ttl);
                     } else {
                         rx_staged_ip_add(&staged_ips, name->host, &ip6, ttl);
@@ -1346,7 +1348,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
 #ifdef CONFIG_MDNS_ENABLE_BROWSE
                 if (packet_has_cache_consumer) {
                     if (mdns_priv_browse_has_hostname(name->host, MDNS_BROWSE_TYPE_RECORD_A)) {
-                        (void)mdns_priv_cache_update_addr(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                        (void)mdns_priv_cache_update_addr(esp_netif, packet->ip_protocol,
                                                           name->host, &ip, ttl);
                     } else {
                         rx_staged_ip_add(&staged_ips, name->host, &ip, ttl);
@@ -1416,7 +1418,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
 
 clear_rx_packet:
 #ifdef CONFIG_MDNS_ENABLE_BROWSE
-    rx_staged_ips_apply(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol, staged_ips);
+    rx_staged_ips_apply(esp_netif, packet->ip_protocol, staged_ips);
     rx_staged_ip_free(staged_ips);
 #endif /* CONFIG_MDNS_ENABLE_BROWSE */
     while (parsed_packet->questions) {
