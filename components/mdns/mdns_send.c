@@ -1221,14 +1221,79 @@ static uint16_t append_aaaa_record(uint8_t *packet, uint16_t *index, const char 
 }
 #endif
 
+/**
+ * @brief  Check if a netif has the given address
+ *
+ * @param  link_local_only  Compare an IPv6 address only with the link-local address of the netif
+ */
+static bool netif_has_address(esp_netif_t *netif, const esp_ip_addr_t *addr, bool link_local_only)
+{
+    if (netif == NULL) {
+        return false;
+    }
+#ifdef CONFIG_LWIP_IPV4
+    if (addr->type == ESP_IPADDR_TYPE_V4) {
+        esp_netif_ip_info_t if_ip_info;
+        return addr->u_addr.ip4.addr != 0 && esp_netif_get_ip_info(netif, &if_ip_info) == ESP_OK &&
+               if_ip_info.ip.addr == addr->u_addr.ip4.addr;
+    }
+#endif /* CONFIG_LWIP_IPV4 */
+#ifdef CONFIG_LWIP_IPV6
+    if (addr->type == ESP_IPADDR_TYPE_V6) {
+        struct esp_ip6_addr if_ip6s[NETIF_IPV6_MAX_NUMS];
+        int count = 0;
+        if (link_local_only) {
+            count = esp_netif_get_ip6_linklocal(netif, &if_ip6s[0]) == ESP_OK ? 1 : 0;
+        } else {
+            count = esp_netif_get_all_ip6(netif, if_ip6s);
+        }
+        assert(count <= NETIF_IPV6_MAX_NUMS);
+        for (int i = 0; i < count; i++) {
+            if (memcmp(if_ip6s[i].addr, addr->u_addr.ip6.addr, sizeof(if_ip6s[i].addr)) == 0) {
+                return true;
+            }
+        }
+    }
+#endif /* CONFIG_LWIP_IPV6 */
+    return false;
+}
+
+/**
+ * @brief  Check if an address of a delegated host belongs only to other interfaces of this device
+ *
+ *  Such an address is not valid on the interface the answer is sent on (RFC 6762, section 15),
+ *  e.g. if a delegated hostname is used as an alias of this device. Addresses that belong to
+ *  no interface of this device are answered on every interface.
+ *
+ *  As for the self host, the address of the other interface of a pair (see
+ *  mdns_priv_netif_get_other_interface()) is valid only if the two are on the same subnet,
+ *  and of IPv6 addresses only its link-local address.
+ */
+static bool is_address_of_other_netif(const esp_ip_addr_t *addr, mdns_if_t tcpip_if)
+{
+    if (netif_has_address(mdns_priv_get_esp_netif(tcpip_if), addr, false)) {
+        return false;
+    }
+    if (mdns_priv_pcb_check_for_duplicates(tcpip_if) &&
+            netif_has_address(mdns_priv_get_esp_netif(mdns_priv_netif_get_other_interface(tcpip_if)), addr, true)) {
+        return false;
+    }
+    for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; i++) {
+        if (i != tcpip_if && netif_has_address(mdns_priv_get_esp_netif(i), addr, false)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static uint8_t append_host_answer(uint8_t *packet, uint16_t *index, mdns_host_item_t *host,
-                                  uint8_t address_type, bool flush, bool bye)
+                                  uint8_t address_type, bool flush, bool bye, mdns_if_t tcpip_if)
 {
     mdns_ip_addr_t *addr = host->address_list;
     uint8_t num_records = 0;
 
     while (addr != NULL) {
-        if (addr->addr.type == address_type) {
+        if (addr->addr.type == address_type && !is_address_of_other_netif(&addr->addr, tcpip_if)) {
 #ifdef CONFIG_LWIP_IPV4
             if (address_type == ESP_IPADDR_TYPE_V4 &&
                     append_a_record(packet, index, host->hostname, addr->addr.u_addr.ip4.addr, flush, bye) <= 0) {
@@ -1317,7 +1382,8 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
             }
             return 1;
         } else if (answer->host != NULL) {
-            return append_host_answer(packet, index, answer->host, ESP_IPADDR_TYPE_V4, answer->flush, answer->bye);
+            return append_host_answer(packet, index, answer->host, ESP_IPADDR_TYPE_V4, answer->flush, answer->bye,
+                                      tcpip_if);
         }
     }
 #endif /* CONFIG_LWIP_IPV4 */
@@ -1357,7 +1423,7 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
             return count;
         } else if (answer->host != NULL) {
             return append_host_answer(packet, index, answer->host, ESP_IPADDR_TYPE_V6, answer->flush,
-                                      answer->bye);
+                                      answer->bye, tcpip_if);
         }
     }
 #endif /* CONFIG_LWIP_IPV6 */
