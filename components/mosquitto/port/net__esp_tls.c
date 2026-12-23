@@ -99,6 +99,22 @@ static void net__print_error(unsigned int log, const char *format_str)
 }
 
 
+/* Deletes the TLS session of the given socket (if any) and frees its slot in the context array.
+ * Doesn't close the socket.
+ */
+static void net__tls_session_delete(mosq_sock_t sock)
+{
+    for (int i = 0; i < MAX_CONNECTIONS; ++i) {
+        if (tls_ctx[i].sock == sock) {
+            esp_tls_server_session_delete(tls_ctx[i].tls);
+            tls_ctx[i].tls = NULL;
+            tls_ctx[i].sock = INVALID_SOCKET;
+            break;
+        }
+    }
+}
+
+
 struct mosquitto *net__socket_accept(struct mosquitto__listener_sock *listensock)
 {
     mosq_sock_t new_sock = INVALID_SOCKET;
@@ -119,29 +135,35 @@ struct mosquitto *net__socket_accept(struct mosquitto__listener_sock *listensock
         int ctx;
         for (ctx = 0; ctx < MAX_CONNECTIONS; ++ctx) {
             if (tls_ctx[ctx].sock == INVALID_SOCKET) {
-                tls_ctx[ctx].sock = new_sock;
                 tls_ctx[ctx].tls = esp_tls_init();
                 if (!tls_ctx[ctx].tls) {
-                    log__printf(NULL, MOSQ_LOG_ERR, "Faled to create a new ESP-TLS context");
+                    log__printf(NULL, MOSQ_LOG_ERR, "Failed to create a new ESP-TLS context");
+                    COMPAT_CLOSE(new_sock);
                     return NULL;
                 }
+                tls_ctx[ctx].sock = new_sock;
                 break;
             }
         }
         if (ctx >= MAX_CONNECTIONS) {
             log__printf(NULL, MOSQ_LOG_ERR, "Unable to create new ESP-TLS connection. Try increasing \"MAX_CONNECTIONS\"");
+            COMPAT_CLOSE(new_sock);
             return NULL;
         }
         int ret = esp_tls_server_session_create(tls_cfg, new_sock, tls_ctx[ctx].tls);
         if (ret != 0) {
             log__printf(NULL, MOSQ_LOG_ERR, "Unable to create new ESP-TLS session");
+            net__tls_session_delete(new_sock);
+            COMPAT_CLOSE(new_sock);
             return NULL;
         }
     }
 
     G_SOCKET_CONNECTIONS_INC();
 
-    if (net__socket_nonblock(&new_sock)) {
+    mosq_sock_t accepted_sock = new_sock;
+    if (net__socket_nonblock(&new_sock)) {  // closes the socket on failure
+        net__tls_session_delete(accepted_sock);
         return NULL;
     }
 
@@ -154,6 +176,7 @@ struct mosquitto *net__socket_accept(struct mosquitto__listener_sock *listensock
 
     new_context = context__init(new_sock);
     if (!new_context) {
+        net__tls_session_delete(new_sock);
         COMPAT_CLOSE(new_sock);
         return NULL;
     }
@@ -438,15 +461,7 @@ int net__socket_close(struct mosquitto *mosq)
             }
 #endif
             rc = COMPAT_CLOSE(mosq->sock);
-            // Finds first free spot in the context array
-            for (int i = 0; i < MAX_CONNECTIONS; ++i) {
-                if (tls_ctx[i].sock == mosq->sock) {
-                    tls_ctx[i].sock = INVALID_SOCKET;
-                    esp_tls_server_session_delete(tls_ctx[i].tls);
-                    break;
-                }
-            }
-
+            net__tls_session_delete(mosq->sock);
             mosq->sock = INVALID_SOCKET;
         }
     }
