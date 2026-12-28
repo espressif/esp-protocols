@@ -458,8 +458,9 @@ command_result at(CommandableIf *t, const std::string &cmd, std::string &out, in
 command_result at_raw(CommandableIf *t, const std::string &cmd, std::string &out, const std::string &pass, const std::string &fail, int timeout = 500)
 {
     ESP_LOGV(TAG, "%s", __func__);
+    out.clear();
     return t->command(cmd, [&](uint8_t *data, size_t len) {
-        out.assign(reinterpret_cast<char *>(data), len);
+        out.append(reinterpret_cast<char *>(data), len);
 
         if (out.find(pass) != std::string::npos) {
             return command_result::OK;
