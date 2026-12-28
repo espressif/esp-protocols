@@ -32,14 +32,21 @@ Requires ESP-IDF ≥ 5.4.
 
 ## Tests
 
-- `test_apps/` — embedded Unity smoke test (init/shutdown + version). Run with
-  `pytest_libsrtp.py` against `esp32` / `esp32c3`.
+- `test_apps/` — on-target Unity tests: init/shutdown, the version string, and libsrtp's own
+  `srtp_driver -v` and `cipher_driver -v`, built from the submodule. Run with `pytest_libsrtp.py`. CI runs them on an ESP32 for IDF v5.5 and
+  v6.0, with AES-CM on the peripheral and through PSA (`sdkconfig.ci.psa`); it does
+  not cover the cloned HMAC states, which ESP32 does not use.
 - `host_test/` — IDF Linux-target binary that performs an AES-GCM-128
   protect/unprotect roundtrip. Run with `pytest_libsrtp_linux.py`.
 
 ## Source
 
-This wrapper bundles [cisco/libsrtp](https://github.com/cisco/libsrtp) as a git submodule pinned at the upstream release tag. All SRTP cryptographic implementation is upstream; this repo adds only the ESP-IDF build glue (`CMakeLists.txt`, `port/config.h`) plus one small port-side delta in `port/crypto_kernel.c` (replaces the upstream `crypto/kernel/crypto_kernel.c`) to opt out of the AES-ICM-192 cipher registration when GCM is enabled. Re-port from upstream when bumping the libsrtp submodule.
+This wrapper bundles [cisco/libsrtp](https://github.com/cisco/libsrtp) as a git submodule pinned at the upstream release tag. Besides the build glue (`CMakeLists.txt`, `port/config.h`), `port/` replaces four upstream files:
+- `port/crypto_kernel.c`: AES-ICM-192 except with mbedTLS 3 on an AES peripheral without 192-bit keys (`SOC_AES_SUPPORT_AES_192`).
+- `port/aes_icm_mbedtls.c`, `port/aes_icm_ext.h`: whole AES-CM blocks in one in-place PSA update; AES-CM on the peripheral with `SRTP2_AES_ICM_ESP_AES`.
+- `port/hmac_mbedtls.c`: HMAC pad states hashed once per key (`SRTP2_HMAC_CLONED_STATES`).
+
+Re-port all four when bumping the submodule. The crypto files keep upstream's formatting, so a diff against upstream shows only the local changes.
 
 ## License
 

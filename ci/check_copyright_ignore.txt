@@ -1,2 +1,5 @@
 components/mosquitto/examples/serverless_mqtt/components/libjuice/port/juice_random.c
 components/libsrtp/port/crypto_kernel.c
+components/libsrtp/port/aes_icm_mbedtls.c
+components/libsrtp/port/aes_icm_ext.h
+components/libsrtp/port/hmac_mbedtls.c

@@ -14,6 +14,26 @@ menu "libsrtp (libsrtp)"
             is built without SHA-1, libsrtp's built-in software HMAC-SHA1 is
             used instead.
 
+    config SRTP2_HMAC_CLONED_STATES
+        bool "HMAC-SHA1: hash the key once per session (mbedTLS 4)"
+        default y
+        depends on SRTP2_HMAC_MBEDTLS && MBEDTLS_VER_4_X_SUPPORT && !SOC_SHA_SUPPORT_PARALLEL_ENG
+        help
+            Hash the HMAC pad blocks once per key and clone the SHA-1 states per
+            packet, instead of a PSA MAC setup per packet. Costs about 1 KB of
+            internal RAM per viewer. Not on ESP32, whose SHA engine the states
+            would hold.
+
+    config SRTP2_AES_ICM_ESP_AES
+        bool "AES-CM on the AES peripheral directly"
+        default y
+        depends on MBEDTLS_HARDWARE_AES && MBEDTLS_VER_4_X_SUPPORT
+        help
+            Run AES-CM (AES_CM_128, AES_CM_256) through esp_aes_crypt_ctr(),
+            with the key schedule set up once per key instead of a PSA cipher
+            operation per packet. A key the peripheral can not take is logged
+            and that context uses PSA.
+
     config SRTP2_LOG_RTP_TRACE
         bool "Enable verbose RTP trace logging"
         default n
