@@ -768,6 +768,12 @@ static int esp_websocket_client_send_with_exact_opcode(esp_websocket_client_hand
     }
 #endif
 
+    // Recheck under the lock: the task may be reconnecting, and it connects without holding client->lock
+    if (client->state != WEBSOCKET_STATE_CONNECTED) {
+        ESP_LOGE(TAG, "Websocket client is not connected");
+        goto unlock_and_return;
+    }
+
     if (esp_websocket_new_buf(client, true) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to setup tx buffer");
         goto unlock_and_return;
@@ -791,6 +797,10 @@ static int esp_websocket_client_send_with_exact_opcode(esp_websocket_client_hand
 #ifdef CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK
             xSemaphoreGiveRecursive(client->tx_lock);
             xSemaphoreTakeRecursive(client->lock, portMAX_DELAY);
+            if (client->state == WEBSOCKET_STATE_INIT) { // the task is connecting: leave the transport and its error state alone
+                xSemaphoreGiveRecursive(client->lock);
+                return ret;
+            }
 #endif
             esp_tls_error_handle_t error_handle = esp_transport_get_error_handle(client->transport);
             if (error_handle) {
@@ -1067,7 +1077,10 @@ esp_err_t esp_websocket_client_set_headers(esp_websocket_client_handle_t client,
     }
 
     xSemaphoreTakeRecursive(client->lock, portMAX_DELAY);
-    esp_err_t ret = esp_transport_ws_set_headers(client->transport, headers);
+    esp_err_t ret = ESP_ERR_INVALID_ARG;
+    if (client->state == WEBSOCKET_STATE_CONNECTED) {
+        ret = esp_transport_ws_set_headers(client->transport, headers);
+    }
     xSemaphoreGiveRecursive(client->lock);
 
     return ret;
@@ -1255,10 +1268,13 @@ static void esp_websocket_client_task(void *pv)
                 break;
             }
             esp_websocket_client_dispatch_event(client, WEBSOCKET_EVENT_BEFORE_CONNECT, NULL, 0);
+            // Don't hold the client lock (and any priority it inherited) during the blocking connect
+            xSemaphoreGiveRecursive(client->lock);
             int result = esp_transport_connect(client->transport,
                                                client->config->host,
                                                client->config->port,
                                                client->config->network_timeout_ms);
+            xSemaphoreTakeRecursive(client->lock, lock_timeout);
             if (result < 0) {
                 esp_tls_error_handle_t error_handle = esp_transport_get_error_handle(client->transport);
                 client->error_handle.esp_ws_handshake_status_code  = esp_transport_ws_get_upgrade_request_status(client->transport);
