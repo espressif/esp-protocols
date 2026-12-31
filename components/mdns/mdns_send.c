@@ -913,18 +913,23 @@ static uint8_t append_service_ptr_answers(uint8_t *packet, uint16_t *index, mdns
                                           bool bye)
 {
     uint8_t appended_answers = 0;
+    const uint16_t start = *index;
 
     if (append_ptr_record(packet, index, mdns_utils_get_service_instance_name(service), service->service,
                           service->proto, flush, bye) <= 0) {
+        *index = start;
         return appended_answers;
     }
     appended_answers++;
 
     mdns_subtype_t *subtype = service->subtype;
     while (subtype) {
-        appended_answers +=
-            (append_subtype_ptr_record(packet, index, mdns_utils_get_service_instance_name(service), subtype->subtype,
-                                       service->service, service->proto, flush, bye) > 0);
+        if (append_subtype_ptr_record(packet, index, mdns_utils_get_service_instance_name(service), subtype->subtype,
+                                      service->service, service->proto, flush, bye) <= 0) {
+            *index = start;
+            return 0;
+        }
+        appended_answers++;
         subtype = subtype->next;
     }
 
@@ -1482,7 +1487,18 @@ void mdns_priv_dispatch_tx_packet(mdns_tx_packet_t *p)
     count = 0;
     a = p->answers;
     while (a) {
-        count += append_answer(packet, &index, a, p->tcpip_if);
+        uint8_t appended = append_answer(packet, &index, a, p->tcpip_if);
+        if (!appended && count && a->type == MDNS_TYPE_PTR && a->service) {
+            // packet is full, send it and retry this answer in a new one
+            set_u16(packet, MDNS_HEAD_ANSWERS_OFFSET, count);
+            DBG_TX_PACKET(p, packet, index);
+            mdns_priv_if_write(p->tcpip_if, p->ip_protocol, &p->dst, p->port, packet, index);
+            set_u16(packet, MDNS_HEAD_QUESTIONS_OFFSET, 0);
+            index = MDNS_HEAD_LEN;
+            count = 0;
+            continue;
+        }
+        count += appended;
         a = a->next;
     }
     set_u16(packet, MDNS_HEAD_ANSWERS_OFFSET, count);
