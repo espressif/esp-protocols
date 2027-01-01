@@ -15,6 +15,8 @@ extern "C" {
 /**
  * @brief Append fresh known answers for a service/subtype PTR question on the packet's interface and IP protocol.
  * @param now_us Current monotonic time from esp_timer_get_time().
+ * @note A PTR is only listed while the SRV record and an address of its service have at least half of their TTL left,
+ *       so that the responder sends them again otherwise.
  * @note The packet owns the answer nodes but borrows their names from the cache. Build, send and free the packet
  *       synchronously under the service lock; do not queue it. Allocation failure leaves already appended answers intact.
  */
