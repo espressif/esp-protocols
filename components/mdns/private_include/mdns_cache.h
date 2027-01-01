@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2026-2027 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -194,6 +194,17 @@ void mdns_priv_cache_reschedule_subscribed_records(int64_t now_us);
  * @param now_us The current time in microseconds from esp_timer_get_time().
  */
 void mdns_priv_cache_refresh_records(int64_t now_us);
+
+/**
+ * @brief Query missing SRV or address records of subscribed services whose PTR is still cached.
+ *
+ * Expired records leave no refresh schedule behind. PTR queries don't recover them either: they list the cached PTR
+ * as a known answer, so responders don't answer them. The missing records are therefore queried directly, with an
+ * exponential backoff (RFC 6762, section 5.2), until they are resolved, or the PTR or the browse is removed.
+ *
+ * @param now_us The current time in microseconds from esp_timer_get_time().
+ */
+void mdns_priv_cache_resolve_services(int64_t now_us);
 
 /**
  * @brief Clear all cache entries.

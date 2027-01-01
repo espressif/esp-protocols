@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2026-2027 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -13,6 +13,7 @@
 #include "mdns_cache.h"
 #include "mdns_mem_caps.h"
 #include "mdns_netif.h"
+#include "mdns_pcb.h"
 #include "mdns_querier.h"
 #include "mdns_utils.h"
 
@@ -22,12 +23,15 @@
 #define MDNS_CACHE_REQUERY_TTL_STEP_PERCENTAGE 5
 #define MDNS_CACHE_REQUERY_MIN_INTERVAL_US (1LL * MDNS_US_PER_SEC)
 #define MDNS_CACHE_MAX_TTL_SEC MDNS_ANSWER_PTR_TTL // RFC 6762 §10 recommended TTL for shared records
+#define MDNS_CACHE_RESOLVE_MIN_INTERVAL_SEC 1
+#define MDNS_CACHE_RESOLVE_MAX_INTERVAL_SEC 3600 // RFC 6762 §5.2 maximum interval of continuous queries
 
 static const char *TAG = "mdns_cache";
 
 static mdns_cache_entry_t *s_cache;
 static mdns_cache_expiry_t *s_expiry;
 static bool s_sync_pending;
+static int64_t s_next_resolve_us;
 
 static bool cache_record_has_consumer(const mdns_cache_expiry_t *node);
 
@@ -1464,6 +1468,21 @@ static void refresh_queue_append(mdns_out_question_t **head, const mdns_out_ques
     *tail = q;
 }
 
+/**
+ * @brief Send and free the queued questions of all interfaces.
+ */
+static void refresh_queues_send(mdns_out_question_t *queues[MDNS_MAX_INTERFACES][MDNS_IP_PROTOCOL_MAX])
+{
+    for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; i++) {
+        for (mdns_ip_protocol_t j = 0; j < MDNS_IP_PROTOCOL_MAX; j++) {
+            if (queues[i][j]) {
+                mdns_priv_query_send_questions(queues[i][j], i, j);
+                queueFree(mdns_out_question_t, queues[i][j]);
+            }
+        }
+    }
+}
+
 void mdns_priv_cache_refresh_records(int64_t now_us)
 {
     if (!s_expiry || s_expiry->next_action_us > now_us) {
@@ -1502,15 +1521,104 @@ void mdns_priv_cache_refresh_records(int64_t now_us)
     }
 
     expiry_merge_sorted_list(reinsert_list_head);
+    refresh_queues_send(queues);
+}
 
-    for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; i++) {
-        for (mdns_ip_protocol_t j = 0; j < MDNS_IP_PROTOCOL_MAX; j++) {
-            if (queues[i][j]) {
-                mdns_priv_query_send_questions(queues[i][j], i, j);
-                queueFree(mdns_out_question_t, queues[i][j]);
+/**
+ * @brief Get the record that a browse needs next to resolve a service, but that is not cached.
+ *
+ * @return MDNS_CACHE_RECORD_SRV, MDNS_CACHE_RECORD_ADDR if the SRV record is cached but the host has no address,
+ *         or MDNS_CACHE_RECORD_INVALID if nothing is missing or no browse uses it (e.g. PTR-only browses).
+ */
+static mdns_cache_record_mask_t cache_service_missing_record(const mdns_cache_entry_t *entry, const mdns_service_cache_t *service)
+{
+    mdns_cache_record_mask_t missing = MDNS_CACHE_RECORD_INVALID;
+    if (!service->srv_present) {
+        missing = MDNS_CACHE_RECORD_SRV;
+    } else if (!entry->addr_list) {
+        missing = MDNS_CACHE_RECORD_ADDR;
+    }
+    return cache_service_has_consumer(service, missing) ? missing : MDNS_CACHE_RECORD_INVALID;
+}
+
+/**
+ * @brief Queue the questions for the missing record of a service, see `cache_service_missing_record()`.
+ */
+static void resolve_queue_append(mdns_out_question_t **head, const mdns_cache_entry_t *entry, const mdns_service_cache_t *service)
+{
+    mdns_out_question_t question = { .domain = MDNS_UTILS_DEFAULT_DOMAIN };
+
+    if (service->resolve_records == MDNS_CACHE_RECORD_SRV) {
+        question.type = MDNS_TYPE_SRV;
+        question.host = service->instance_name;
+        question.service = service->service;
+        question.proto = service->proto;
+        refresh_queue_append(head, &question);
+        // Responders don't have to add the TXT record to an SRV answer
+        if (!service->txt_present && cache_service_has_consumer(service, MDNS_CACHE_RECORD_TXT)) {
+            question.type = MDNS_TYPE_TXT;
+            refresh_queue_append(head, &question);
+        }
+        return;
+    }
+
+    question.host = entry->hostname;
+#ifdef CONFIG_LWIP_IPV4
+    question.type = MDNS_TYPE_A;
+    refresh_queue_append(head, &question);
+#endif
+#ifdef CONFIG_LWIP_IPV6
+    question.type = MDNS_TYPE_AAAA;
+    refresh_queue_append(head, &question);
+#endif
+}
+
+void mdns_priv_cache_resolve_services(int64_t now_us)
+{
+    const int64_t min_interval_us = MDNS_CACHE_RESOLVE_MIN_INTERVAL_SEC * MDNS_US_PER_SEC;
+    if (!s_cache || now_us < s_next_resolve_us) {
+        return;
+    }
+    s_next_resolve_us = now_us + min_interval_us;
+
+    mdns_out_question_t *queues[MDNS_MAX_INTERFACES][MDNS_IP_PROTOCOL_MAX] = {0};
+
+    for (const mdns_cache_entry_t *entry = s_cache; entry; entry = entry->next) {
+        const mdns_if_t mdns_if = mdns_priv_get_if_from_netif(entry->esp_netif);
+        const bool can_send = mdns_if < MDNS_MAX_INTERFACES && entry->ip_protocol < MDNS_IP_PROTOCOL_MAX
+                              && mdns_priv_pcb_is_inited(mdns_if, entry->ip_protocol);
+
+        for (mdns_service_cache_t *service = entry->service_cache_list; service; service = service->next) {
+            const bool has_ptr = service->ptr_present || service->subtype_list;
+            const mdns_cache_record_mask_t missing = has_ptr ? cache_service_missing_record(entry, service)
+                                                     : MDNS_CACHE_RECORD_INVALID;
+
+            // Restart the backoff when another record is missing, or while the interface is down. The first query is
+            // delayed, since the record may already be on its way, e.g. as an answer to the PTR query of a browse.
+            if (missing != service->resolve_records || !can_send) {
+                service->resolve_records = missing;
+                service->resolve_attempts = 0;
+                service->resolve_due_us = now_us + min_interval_us;
+                continue;
             }
+            if (missing == MDNS_CACHE_RECORD_INVALID || now_us < service->resolve_due_us) {
+                continue;
+            }
+
+            resolve_queue_append(&queues[mdns_if][entry->ip_protocol], entry, service);
+
+            // 1, 2, 4, ... seconds, up to the maximum
+            int64_t interval_sec = (int64_t)MDNS_CACHE_RESOLVE_MIN_INTERVAL_SEC << service->resolve_attempts;
+            if (interval_sec >= MDNS_CACHE_RESOLVE_MAX_INTERVAL_SEC) {
+                interval_sec = MDNS_CACHE_RESOLVE_MAX_INTERVAL_SEC;
+            } else {
+                service->resolve_attempts++;
+            }
+            service->resolve_due_us = now_us + interval_sec * MDNS_US_PER_SEC;
         }
     }
+
+    refresh_queues_send(queues);
 }
 
 void mdns_priv_cache_clear(void)
@@ -1526,6 +1634,7 @@ void mdns_priv_cache_clear(void)
         mdns_mem_free(node);
     }
     s_sync_pending = false;
+    s_next_resolve_us = 0;
 }
 
 static bool project_txt(const mdns_txt_linked_item_t *txt_list, mdns_txt_item_t **out_txt, uint8_t **out_value_len,

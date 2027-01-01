@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2026-2027 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -13,7 +13,12 @@
 #include "mdns_browser.h"
 #include "mdns_cache.h"
 #include "mdns_mem_caps.h"
+#include "mdns_netif.h"
+#include "mdns_networking_test.h"
 #include "mdns_private.h"
+#include "mdns_send.h"
+#include "mdns_test_clock.h"
+#include "esp_timer.h"
 #include "mock_mdns_pcb.h"
 #include "unity.h"
 #include "unity_main.h"
@@ -157,6 +162,7 @@ void mdns_test_tear_down(void)
 {
     mdns_priv_browse_free();
     mdns_priv_cache_clear();
+    mdns_priv_pcb_is_inited_IgnoreAndReturn(false);
 }
 
 void setup_cmock(void)
@@ -360,6 +366,180 @@ static void test_browse_ignores_known_answers_in_queries(void)
     TEST_ASSERT_EQUAL_STRING(PEER_INSTANCE, s_ptr_instance);
 }
 
+#define LONG_TTL    4500
+
+static void ptr_record_handler(mdns_result_t *result, void *context)
+{
+    (void)context;
+    ptr_callback(result);
+}
+
+static bool s_resolved;
+
+static void resolve_callback(mdns_result_t *result)
+{
+    s_resolved = result->hostname && result->port == PORT && result->addr;
+}
+
+esp_err_t mdns_packet_push(esp_ip_addr_t *addr, int port, mdns_if_t tcpip_if, uint8_t *data, size_t len);
+
+// The mocked PCB layer never frees the interface slot, so register the netif only once
+static void register_test_netif(void)
+{
+    if (mdns_priv_get_if_from_netif(test_netif()) == MDNS_MAX_INTERFACES) {
+        TEST_ASSERT_EQUAL(ESP_OK, mdns_register_netif(test_netif()));
+    }
+}
+
+static void cache_service_ttl(uint32_t srv_ttl, uint32_t addr_ttl)
+{
+    TEST_ASSERT_NOT_EQUAL(MDNS_CACHE_ERROR, mdns_priv_cache_update_ptr(test_netif(), MDNS_IP_PROTOCOL_V4, INSTANCE, SERVICE,
+                                                                       PROTO, NULL, LONG_TTL));
+    TEST_ASSERT_NOT_EQUAL(MDNS_CACHE_ERROR, mdns_priv_cache_update_srv(test_netif(), MDNS_IP_PROTOCOL_V4, HOSTNAME, INSTANCE,
+                                                                       SERVICE, PROTO, 0, 0, PORT, srv_ttl));
+    TEST_ASSERT_NOT_EQUAL(MDNS_CACHE_ERROR, mdns_priv_cache_update_addr(test_netif(), MDNS_IP_PROTOCOL_V4, HOSTNAME, &s_addr,
+                                                                        addr_ttl));
+}
+
+static void expire_for_outage(void)
+{
+    TEST_ASSERT_TRUE(mdns_test_clock_advance_us(191 * MDNS_US_PER_SEC));
+    // The refresh queries are lost, then the short-lived records expire
+    mdns_priv_cache_refresh_records(esp_timer_get_time());
+    mdns_priv_cache_remove_expired_records(esp_timer_get_time());
+    mdns_priv_cache_process_sync();
+}
+
+/*
+ * Run the resolver once per second and check in which seconds it sends a query.
+ * All queries must contain the questions of `types`, in this order.
+ */
+static void assert_resolve_queries(uint32_t seconds, const uint32_t *expected, size_t expected_count,
+                                   const uint16_t *types, size_t types_count)
+{
+    size_t sent = 0;
+    for (uint32_t sec = 0; sec < seconds; sec++) {
+        mdns_test_tx_capture_clear();
+        mdns_priv_cache_resolve_services(esp_timer_get_time());
+        if (mdns_test_tx_capture_count()) {
+            TEST_ASSERT_EQUAL_size_t(1, mdns_test_tx_capture_count());
+            TEST_ASSERT_LESS_THAN_size_t(expected_count, sent);
+            TEST_ASSERT_EQUAL_UINT32(expected[sent], sec);
+            sent++;
+
+            const uint8_t *packet = mdns_test_tx_capture_data();
+            const size_t len = mdns_test_tx_capture_len();
+            TEST_ASSERT_EQUAL_UINT8(types_count, packet[MDNS_HEAD_QUESTIONS_OFFSET + 1]);
+            // The packet ends with the type and class of the last question
+            const uint16_t last_type = (packet[len - 4] << 8) | packet[len - 3];
+            TEST_ASSERT_EQUAL_UINT16(types[types_count - 1], last_type);
+        }
+        TEST_ASSERT_TRUE(mdns_test_clock_advance_us(MDNS_US_PER_SEC));
+    }
+    TEST_ASSERT_EQUAL_size_t(expected_count, sent);
+}
+
+static void test_browse_queries_missing_records(void)
+{
+    const uint16_t srv_types[] = { MDNS_TYPE_SRV, MDNS_TYPE_TXT };
+    const uint16_t addr_types[] = { MDNS_TYPE_A, MDNS_TYPE_AAAA };
+    const uint32_t backoff[] = { 1, 2, 4, 8, 16 };
+
+    register_test_netif();
+    TEST_ASSERT_NOT_NULL(mdns_browse_new(SERVICE, PROTO, ptr_callback));
+    mdns_priv_pcb_is_inited_IgnoreAndReturn(true);
+
+    // Nothing is missing
+    cache_service_ttl(TTL, TTL);
+    assert_resolve_queries(10, NULL, 0, NULL, 0);
+
+    // SRV and address expired, the PTR is still cached
+    expire_for_outage();
+    assert_resolve_queries(20, backoff, 5, srv_types, 2);
+
+    // The SRV record is back without an address: the backoff restarts for the address
+    TEST_ASSERT_NOT_EQUAL(MDNS_CACHE_ERROR, mdns_priv_cache_update_srv(test_netif(), MDNS_IP_PROTOCOL_V4, HOSTNAME, INSTANCE,
+                                                                       SERVICE, PROTO, 0, 0, PORT, TTL));
+    assert_resolve_queries(10, backoff, 4, addr_types, 2);
+
+    // The interface is down: no queries, and the backoff restarts when it is up again
+    mdns_priv_pcb_is_inited_IgnoreAndReturn(false);
+    assert_resolve_queries(10, NULL, 0, NULL, 0);
+    mdns_priv_pcb_is_inited_IgnoreAndReturn(true);
+    assert_resolve_queries(3, (const uint32_t[]) {
+        0, 1
+    }, 2, addr_types, 2);
+
+    // Resolved
+    TEST_ASSERT_NOT_EQUAL(MDNS_CACHE_ERROR, mdns_priv_cache_update_addr(test_netif(), MDNS_IP_PROTOCOL_V4, HOSTNAME, &s_addr, TTL));
+    assert_resolve_queries(20, NULL, 0, NULL, 0);
+}
+
+static void test_browse_stops_resolving_without_consumer(void)
+{
+    const uint16_t srv_types[] = { MDNS_TYPE_SRV, MDNS_TYPE_TXT };
+    const uint32_t backoff[] = { 1, 2 };
+
+    register_test_netif();
+    mdns_priv_pcb_is_inited_IgnoreAndReturn(true);
+
+    // A PTR-only browse doesn't need SRV and addresses
+    TEST_ASSERT_NOT_NULL(mdns_browse_record_ptr_new(SERVICE, PROTO, NULL, ptr_record_handler, NULL));
+    cache_service_ttl(TTL, TTL);
+    expire_for_outage();
+    assert_resolve_queries(10, NULL, 0, NULL, 0);
+
+    // A service browse does, until it is deleted
+    TEST_ASSERT_NOT_NULL(mdns_browse_new(SERVICE, PROTO, ptr_callback));
+    assert_resolve_queries(3, backoff, 2, srv_types, 2);
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_browse_delete(SERVICE, PROTO));
+    assert_resolve_queries(10, NULL, 0, NULL, 0);
+}
+
+/*
+ * The records expire while the interface is down. After the reconnect, the responder doesn't answer PTR queries,
+ * since they list the cached PTR as a known answer. The SRV query must resolve the service again.
+ */
+static void test_browse_resolves_again_after_outage(void)
+{
+    const uint16_t srv_types[] = { MDNS_TYPE_SRV, MDNS_TYPE_TXT };
+    const uint32_t first_query[] = { 1 };
+
+    register_test_netif();
+    TEST_ASSERT_NOT_NULL(mdns_browse_new(SERVICE, PROTO, resolve_callback));
+    mdns_priv_pcb_is_inited_IgnoreAndReturn(true);
+    cache_service_ttl(TTL, TTL);
+    mdns_priv_cache_process_sync();
+    TEST_ASSERT_TRUE(s_resolved);
+
+    mdns_priv_pcb_is_inited_IgnoreAndReturn(false);
+    expire_for_outage();
+    TEST_ASSERT_FALSE(s_resolved);
+
+    mdns_priv_pcb_is_inited_IgnoreAndReturn(true);
+    assert_resolve_queries(2, first_query, 1, srv_types, 2);
+
+    // The responder answers with the SRV record, and the address as an additional record. No PTR.
+    uint8_t srv_data[MDNS_NAME_BUF_LEN] = { 0, 0, 0, 0, PORT >> 8, PORT & 0xff };
+    const size_t srv_len = 6 + encode_dns_name(srv_data + 6, HOSTNAME ".local");
+    uint8_t a_data[] = { 192, 168, 1, 100 };
+    mdns_test_answer_t answers[] = {
+        { INSTANCE "." SERVICE "." PROTO ".local", MDNS_TYPE_SRV, 1, TTL, srv_len, srv_data },
+    };
+    mdns_test_answer_t additional[] = {
+        { HOSTNAME ".local", MDNS_TYPE_A, 1, TTL, sizeof(a_data), a_data },
+    };
+    size_t len;
+    uint8_t *packet = create_mdns_test_packet(NULL, 0, answers, 1, additional, 1, &len);
+    TEST_ASSERT_NOT_NULL(packet);
+    esp_ip_addr_t source = ESP_IP4ADDR_INIT(192, 168, 1, 100);
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_packet_push(&source, MDNS_SERVICE_PORT, mdns_priv_get_if_from_netif(test_netif()), packet, len));
+    free(packet);
+    mdns_priv_cache_process_sync();
+    TEST_ASSERT_TRUE(s_resolved);
+    assert_resolve_queries(10, NULL, 0, NULL, 0);
+}
+
 void run_unity_tests(void)
 {
     UNITY_BEGIN();
@@ -369,5 +549,8 @@ void run_unity_tests(void)
     RUN_TEST(test_browse_goodbye_and_rediscovery);
     RUN_TEST(test_browse_subtype_update_filtering);
     RUN_TEST(test_browse_ignores_known_answers_in_queries);
+    RUN_TEST(test_browse_resolves_again_after_outage);
+    RUN_TEST(test_browse_queries_missing_records);
+    RUN_TEST(test_browse_stops_resolving_without_consumer);
     UNITY_END();
 }
