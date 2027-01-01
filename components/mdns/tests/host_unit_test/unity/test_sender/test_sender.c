@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
 
+#include <stdio.h>
 #include <string.h>
 
 #include "unity.h"
@@ -100,6 +101,32 @@ static void test_subtype_bye_resolves_null_instance(void)
     mdns_service_remove_all();
 }
 
+static void test_answers_split_when_packet_full(void)
+{
+    char names[32][32];
+    mdns_subtype_t subtype = { .subtype = "_universal" };
+    mdns_service_t services[32] = {};
+    mdns_out_answer_t answers[32] = {};
+
+    for (int i = 0; i < 32; i++) {
+        snprintf(names[i], sizeof(names[i]), "printer with a long name %d", i);
+        services[i] = (mdns_service_t) {
+            .instance = names[i], .service = "_ipp", .proto = "_tcp", .subtype = &subtype
+        };
+        answers[i] = (mdns_out_answer_t) {
+            .type = MDNS_TYPE_PTR, .service = &services[i]
+        };
+        answers[i].next = i < 31 ? &answers[i + 1] : NULL;
+    }
+    mdns_tx_packet_t p = { .flags = MDNS_FLAGS_QR_AUTHORITATIVE, .answers = answers };
+
+    mdns_test_tx_capture_clear();
+    mdns_priv_dispatch_tx_packet(&p);
+
+    TEST_ASSERT_GREATER_THAN_size_t(1, mdns_test_tx_capture_count());
+    TEST_ASSERT_TRUE(packet_contains_dns_label(mdns_test_tx_capture_data(), mdns_test_tx_capture_len(), names[31]));
+}
+
 void run_unity_tests(void)
 {
     UNITY_BEGIN();
@@ -107,6 +134,7 @@ void run_unity_tests(void)
     RUN_TEST(test_dispatch_tx_packet);
     RUN_TEST(test_cleanup_tx_action_of_scheduled_packet);
     RUN_TEST(test_subtype_bye_resolves_null_instance);
+    RUN_TEST(test_answers_split_when_packet_full);
 
     UNITY_END();
 }
