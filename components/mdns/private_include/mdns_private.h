@@ -521,6 +521,10 @@ typedef struct mdns_service_cache_s {
     uint32_t txt_ttl;
     // To-sync flags
     mdns_cache_record_mask_t sync_records;      /*!< bitmask of records to sync, see @ref mdns_cache_record_type_t */
+    // Re-resolve state, used while the PTR is cached but SRV or addresses are missing
+    mdns_cache_record_mask_t resolve_records;   /*!< records being queried, MDNS_CACHE_RECORD_INVALID if none */
+    uint8_t resolve_attempts;   /*!< number of queries sent for `resolve_records` */
+    int64_t resolve_due_us;     /*!< time of the next query in microseconds */
     struct mdns_service_cache_s *next;
 } mdns_service_cache_t;
 

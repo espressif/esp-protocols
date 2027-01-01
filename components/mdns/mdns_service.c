@@ -250,6 +250,7 @@ static void service_task(void *pvParameters)
             mdns_priv_cache_remove_expired_records(now_us);
             mdns_priv_cache_refresh_records(now_us);
             mdns_priv_cache_process_sync();
+            mdns_priv_cache_resolve_services(now_us);
             mdns_priv_browse_process_retry_due(esp_timer_get_time());
 #endif /* CONFIG_MDNS_ENABLE_BROWSE */
             MDNS_SERVICE_UNLOCK();
