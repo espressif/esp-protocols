@@ -13,7 +13,9 @@
 #include "mdns_browser.h"
 #include "mdns_cache.h"
 #include "mdns_mem_caps.h"
+#include "mdns_netif.h"
 #include "mdns_private.h"
+#include "mdns_test_clock.h"
 #include "mock_mdns_pcb.h"
 #include "unity.h"
 #include "unity_main.h"
@@ -167,6 +169,7 @@ void setup_cmock(void)
     mdns_priv_pcb_check_probing_services_CMockIgnore();
     mdns_priv_pcb_is_after_probing_IgnoreAndReturn(true);
     mdns_priv_pcb_is_inited_IgnoreAndReturn(false);
+    mdns_priv_pcb_unregister_Ignore();
 }
 
 static void test_browse_add_delete_sequence(void)
@@ -360,6 +363,89 @@ static void test_browse_ignores_known_answers_in_queries(void)
     TEST_ASSERT_EQUAL_STRING(PEER_INSTANCE, s_ptr_instance);
 }
 
+/* Number of PTR known answers that a browse query for SERVICE.PROTO would carry on @ref mdns_if */
+static size_t count_known_ptrs(mdns_if_t mdns_if)
+{
+    mdns_search_once_t search = {
+        .type = MDNS_TYPE_PTR,
+        .service = (char *)SERVICE,
+        .proto = (char *)PROTO,
+    };
+    mdns_tx_packet_t packet = {
+        .tcpip_if = mdns_if,
+        .ip_protocol = MDNS_IP_PROTOCOL_V4,
+    };
+    mdns_priv_cache_append_known_ptrs(&packet, &search, esp_timer_get_time());
+
+    size_t count = 0;
+    while (packet.known_answers) {
+        mdns_out_answer_t *next = packet.known_answers->next;
+        mdns_mem_free(packet.known_answers);
+        packet.known_answers = next;
+        count++;
+    }
+    return count;
+}
+
+static void advance_and_expire(uint32_t seconds)
+{
+    TEST_ASSERT_TRUE(mdns_test_clock_advance_us((int64_t)seconds * 1000000));
+    mdns_priv_cache_remove_expired_records(esp_timer_get_time());
+}
+
+static void cache_srv(void)
+{
+    TEST_ASSERT_NOT_EQUAL(MDNS_CACHE_ERROR, mdns_priv_cache_update_srv(test_netif(), MDNS_IP_PROTOCOL_V4,
+                                                                       HOSTNAME, INSTANCE, SERVICE, PROTO,
+                                                                       0, 0, PORT, TTL));
+}
+
+static void cache_addr(void)
+{
+    TEST_ASSERT_NOT_EQUAL(MDNS_CACHE_ERROR, mdns_priv_cache_update_addr(test_netif(), MDNS_IP_PROTOCOL_V4,
+                                                                        HOSTNAME, &s_addr, TTL));
+}
+
+/*
+ * A known PTR answer makes the responder suppress the PTR, and the SRV and address additionals with it.
+ * The browser must only list a PTR whose SRV and address records don't need refreshing.
+ */
+static void test_browse_known_ptr_requires_fresh_srv_and_addr(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_register_netif(test_netif()));
+    const mdns_if_t mdns_if = mdns_priv_get_if_from_netif(test_netif());
+
+    // PTR alone
+    TEST_ASSERT_NOT_EQUAL(MDNS_CACHE_ERROR, mdns_priv_cache_update_ptr(test_netif(), MDNS_IP_PROTOCOL_V4,
+                                                                       INSTANCE, SERVICE, PROTO, NULL,
+                                                                       MDNS_ANSWER_PTR_TTL));
+    TEST_ASSERT_EQUAL_size_t(0, count_known_ptrs(mdns_if));
+
+    // SRV without an address
+    cache_srv();
+    TEST_ASSERT_EQUAL_size_t(0, count_known_ptrs(mdns_if));
+
+    // Complete service
+    cache_addr();
+    TEST_ASSERT_EQUAL_size_t(1, count_known_ptrs(mdns_if));
+
+    // SRV and address past half of their TTL
+    advance_and_expire(TTL / 2 + 1);
+    TEST_ASSERT_EQUAL_size_t(0, count_known_ptrs(mdns_if));
+
+    // Only the SRV refreshed
+    cache_srv();
+    TEST_ASSERT_EQUAL_size_t(0, count_known_ptrs(mdns_if));
+    cache_addr();
+    TEST_ASSERT_EQUAL_size_t(1, count_known_ptrs(mdns_if));
+
+    // SRV and address expired while the PTR is still cached
+    advance_and_expire(TTL + 1);
+    TEST_ASSERT_EQUAL_size_t(0, count_known_ptrs(mdns_if));
+
+    TEST_ASSERT_EQUAL(ESP_OK, mdns_unregister_netif(test_netif()));
+}
+
 void run_unity_tests(void)
 {
     UNITY_BEGIN();
@@ -369,5 +455,6 @@ void run_unity_tests(void)
     RUN_TEST(test_browse_goodbye_and_rediscovery);
     RUN_TEST(test_browse_subtype_update_filtering);
     RUN_TEST(test_browse_ignores_known_answers_in_queries);
+    RUN_TEST(test_browse_known_ptr_requires_fresh_srv_and_addr);
     UNITY_END();
 }

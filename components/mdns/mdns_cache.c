@@ -242,6 +242,34 @@ static void expiry_schedule(mdns_cache_record_mask_t record_mask, mdns_cache_ent
     node->queued = true;
 }
 
+/**
+ * @brief Check that the SRV record and an address of a cached service have at least half of their TTL left.
+ *
+ * A responder that sees the PTR as a known answer doesn't send it, nor the SRV and address additionals with it
+ * (RFC 6762, section 7.1).
+ */
+static bool cache_service_is_resolved(const mdns_cache_entry_t *entry, const mdns_service_cache_t *service, int64_t now_us)
+{
+    bool srv_fresh = false;
+    bool addr_fresh = false;
+
+    for (const mdns_cache_expiry_t *node = s_expiry; node && !(srv_fresh && addr_fresh); node = node->next) {
+        const bool is_srv = node->record_mask == MDNS_CACHE_RECORD_SRV && node->service == service;
+        const bool is_addr = node->record_mask == MDNS_CACHE_RECORD_ADDR && node->entry == entry;
+        if (!is_srv && !is_addr) {
+            continue;
+        }
+        const uint32_t ttl = expiry_get_ttl(node);
+        const int64_t remaining_us = node->last_updated_at_us + (int64_t)ttl * MDNS_US_PER_SEC - now_us;
+        if (!node->queued || !ttl || remaining_us * 2 < (int64_t)ttl * MDNS_US_PER_SEC) {
+            continue;
+        }
+        srv_fresh |= is_srv;
+        addr_fresh |= is_addr;
+    }
+    return srv_fresh && addr_fresh;
+}
+
 void mdns_priv_cache_append_known_ptrs(mdns_tx_packet_t *packet, const mdns_search_once_t *search, int64_t now_us)
 {
     if (!packet || !search || search->type != MDNS_TYPE_PTR || !s_expiry ||
@@ -273,7 +301,7 @@ void mdns_priv_cache_append_known_ptrs(mdns_tx_packet_t *packet, const mdns_sear
         }
         const uint32_t original_ttl = has_subtype ? node->subtype->ttl : service->ptr_ttl;
         const int64_t remaining = (expires_at_us - now_us) / MDNS_US_PER_SEC;
-        if (!original_ttl || remaining * 2 < original_ttl) {
+        if (!original_ttl || remaining * 2 < original_ttl || !cache_service_is_resolved(node->entry, service, now_us)) {
             continue;
         }
 
